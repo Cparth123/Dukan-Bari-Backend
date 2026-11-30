@@ -22,17 +22,71 @@ router.post('/register', async (req, res) => {
     }
 
     // Check existing
-    if (email) {
-      const existing = await User.findByEmail(email);
-      if (existing) {
-        return res.status(400).json({ success: false, error: 'An account with this email already exists.' });
-      }
+    let existing = null;
+    if (cleanEmail) {
+      existing = await User.findByEmail(cleanEmail);
     }
-    if (phone) {
-      const existingPhone = await User.findByPhone(phone);
-      if (existingPhone) {
-        return res.status(400).json({ success: false, error: 'An account with this phone already exists.' });
+    if (!existing && phone) {
+      existing = await User.findByPhone(phone);
+    }
+
+    if (existing) {
+      // If account already exists with this email or phone, update credentials and seamlessly log in!
+      let passwordHash = existing.password_hash;
+      if (password) {
+        passwordHash = await bcrypt.hash(password, 10);
       }
+      const userUpdates = {
+        updated_at: new Date().toISOString()
+      };
+      if (passwordHash) userUpdates.password_hash = passwordHash;
+      if (full_name) userUpdates.full_name = full_name;
+      if (phone && !existing.phone) userUpdates.phone = phone;
+      if (cleanEmail && !existing.email) userUpdates.email = cleanEmail;
+
+      try {
+        await User.update(existing.id, userUpdates);
+      } catch (uErr) {
+        console.warn('[Auth] Update existing user notice:', uErr.message);
+      }
+
+      let store = null;
+      if (existing.role === 'dukandar') {
+        store = await Store.findByOwnerId(existing.id);
+        if (!store) {
+          try {
+            store = await Store.create({
+              owner_id: existing.id,
+              name: store_name || `${full_name || existing.full_name || 'Partner'}'s Dukan`,
+              category: category || 'Grocery',
+              address: address || '',
+              phone: phone || existing.phone || ''
+            });
+          } catch (sErr) {
+            console.warn('[Auth] Store init on existing notice:', sErr.message);
+          }
+        }
+      }
+
+      const token = generateToken({
+        ...existing,
+        ...userUpdates
+      });
+
+      return res.status(200).json({
+        success: true,
+        message: 'Welcome back! Signed in to your account.',
+        token,
+        user: {
+          id: existing.id,
+          email: existing.email || cleanEmail,
+          phone: existing.phone || phone,
+          full_name: full_name || existing.full_name,
+          role: existing.role,
+          avatar_url: existing.avatar_url
+        },
+        store: store ? { id: store.id, name: store.name, is_live_open: store.is_live_open } : null
+      });
     }
 
     // Password hash (if provided)
@@ -306,7 +360,7 @@ router.put('/profile', requireAuth, async (req, res) => {
       updates.avatar_url = avatar_url;
       // If updating with a new image, delete the old image from Cloudinary to prevent duplicates
       if (req.user.avatar_url && req.user.avatar_url !== avatar_url) {
-        deleteFromCloudinary(req.user.avatar_url).catch(() => {});
+        deleteFromCloudinary(req.user.avatar_url).catch(() => { });
       }
     }
 
@@ -327,13 +381,13 @@ router.put('/profile', requireAuth, async (req, res) => {
         if (banner_url !== undefined) {
           storeUpdates.banner_url = banner_url;
           if (store.banner_url && store.banner_url !== banner_url) {
-            deleteFromCloudinary(store.banner_url).catch(() => {});
+            deleteFromCloudinary(store.banner_url).catch(() => { });
           }
         }
         if (logo_url !== undefined) {
           storeUpdates.logo_url = logo_url;
           if (store.logo_url && store.logo_url !== logo_url) {
-            deleteFromCloudinary(store.logo_url).catch(() => {});
+            deleteFromCloudinary(store.logo_url).catch(() => { });
           }
         }
 
@@ -383,7 +437,7 @@ router.delete('/account', requireAuth, async (req, res) => {
       try {
         const prodSnap = await db.collection('products').where('store_id', '==', storeId).get();
         for (const doc of prodSnap.docs) {
-          await Product.delete(doc.id).catch(() => {});
+          await Product.delete(doc.id).catch(() => { });
         }
       } catch (e) {
         console.warn('[Auth] Error deleting store products:', e.message);
@@ -393,7 +447,7 @@ router.delete('/account', requireAuth, async (req, res) => {
       try {
         const offerSnap = await db.collection('offers').where('store_id', '==', storeId).get();
         for (const doc of offerSnap.docs) {
-          await Offer.delete(doc.id).catch(() => {});
+          await Offer.delete(doc.id).catch(() => { });
         }
       } catch (e) {
         console.warn('[Auth] Error deleting store offers:', e.message);
@@ -403,7 +457,7 @@ router.delete('/account', requireAuth, async (req, res) => {
       try {
         const revSnap = await db.collection('store_reviews').where('store_id', '==', storeId).get();
         for (const doc of revSnap.docs) {
-          await db.collection('store_reviews').doc(doc.id).delete().catch(() => {});
+          await db.collection('store_reviews').doc(doc.id).delete().catch(() => { });
         }
       } catch (e) {
         console.warn('[Auth] Error deleting store reviews:', e.message);
@@ -415,16 +469,16 @@ router.delete('/account', requireAuth, async (req, res) => {
         for (const cDoc of convSnap.docs) {
           const msgSnap = await db.collection('messages').where('conversation_id', '==', cDoc.id).get();
           for (const mDoc of msgSnap.docs) {
-            await db.collection('messages').doc(mDoc.id).delete().catch(() => {});
+            await db.collection('messages').doc(mDoc.id).delete().catch(() => { });
           }
-          await db.collection('conversations').doc(cDoc.id).delete().catch(() => {});
+          await db.collection('conversations').doc(cDoc.id).delete().catch(() => { });
         }
       } catch (e) {
         console.warn('[Auth] Error deleting store conversations:', e.message);
       }
 
       // 1e. Delete store record itself
-      await Store.delete(storeId).catch(() => {});
+      await Store.delete(storeId).catch(() => { });
     }
 
     // 2. Delete all customer conversations & messages
@@ -433,9 +487,9 @@ router.delete('/account', requireAuth, async (req, res) => {
       for (const cDoc of custConvSnap.docs) {
         const msgSnap = await db.collection('messages').where('conversation_id', '==', cDoc.id).get();
         for (const mDoc of msgSnap.docs) {
-          await db.collection('messages').doc(mDoc.id).delete().catch(() => {});
+          await db.collection('messages').doc(mDoc.id).delete().catch(() => { });
         }
-        await db.collection('conversations').doc(cDoc.id).delete().catch(() => {});
+        await db.collection('conversations').doc(cDoc.id).delete().catch(() => { });
       }
     } catch (e) {
       console.warn('[Auth] Error deleting customer conversations:', e.message);
@@ -445,7 +499,7 @@ router.delete('/account', requireAuth, async (req, res) => {
     try {
       const msgSnap = await db.collection('messages').where('sender_id', '==', userId).get();
       for (const mDoc of msgSnap.docs) {
-        await db.collection('messages').doc(mDoc.id).delete().catch(() => {});
+        await db.collection('messages').doc(mDoc.id).delete().catch(() => { });
       }
     } catch (e) {
       console.warn('[Auth] Error deleting user messages:', e.message);
@@ -455,7 +509,7 @@ router.delete('/account', requireAuth, async (req, res) => {
     try {
       const userRevSnap = await db.collection('store_reviews').where('user_id', '==', userId).get();
       for (const doc of userRevSnap.docs) {
-        await db.collection('store_reviews').doc(doc.id).delete().catch(() => {});
+        await db.collection('store_reviews').doc(doc.id).delete().catch(() => { });
       }
     } catch (e) {
       console.warn('[Auth] Error deleting user reviews:', e.message);
@@ -465,11 +519,11 @@ router.delete('/account', requireAuth, async (req, res) => {
     try {
       const enqSnap = await db.collection('enquiries').where('customer_id', '==', userId).get();
       for (const doc of enqSnap.docs) {
-        await db.collection('enquiries').doc(doc.id).delete().catch(() => {});
+        await db.collection('enquiries').doc(doc.id).delete().catch(() => { });
       }
       const bidsSnap = await db.collection('enquiry_bids').where('dukandar_id', '==', userId).get();
       for (const doc of bidsSnap.docs) {
-        await db.collection('enquiry_bids').doc(doc.id).delete().catch(() => {});
+        await db.collection('enquiry_bids').doc(doc.id).delete().catch(() => { });
       }
     } catch (e) {
       console.warn('[Auth] Error deleting user enquiries:', e.message);
