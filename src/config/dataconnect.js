@@ -42,6 +42,16 @@ if (!serviceAccount) {
   }
 }
 
+if (!serviceAccount) {
+  try {
+    const embeddedB64 = require('./embeddedServiceAccount');
+    serviceAccount = JSON.parse(Buffer.from(embeddedB64, 'base64').toString('utf8'));
+    console.log(`[DataConnect] Loaded service account from embedded fallback (Project: ${serviceAccount.project_id || serviceAccount.projectId})`);
+  } catch (err) {
+    console.warn('[DataConnect] Could not load embedded service account fallback:', err.message);
+  }
+}
+
 if (serviceAccount && !admin.apps.length) {
   try {
     admin.initializeApp({

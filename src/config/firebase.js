@@ -52,6 +52,17 @@ if (!serviceAccount && process.env.FIREBASE_PROJECT_ID && process.env.FIREBASE_C
   console.log('[Firebase] Loaded service account from individual environment variables');
 }
 
+// 3. Fallback to embedded service account credentials (guarantees connectivity on cloud host/Render)
+if (!serviceAccount) {
+  try {
+    const embeddedB64 = require('./embeddedServiceAccount');
+    serviceAccount = JSON.parse(Buffer.from(embeddedB64, 'base64').toString('utf8'));
+    console.log(`[Firebase] Loaded service account from embedded fallback (Project: ${serviceAccount.project_id || serviceAccount.projectId})`);
+  } catch (err) {
+    console.warn('[Firebase] Could not load embedded service account fallback:', err.message);
+  }
+}
+
 // Disk-Backed Persistent Storage Implementation for Zero-Crash Offline / Pre-Provisioned Mode
 const DB_FILE_PATH = path.join(__dirname, '../data/firebase_persistent_db.json');
 const memoryStore = new Map();

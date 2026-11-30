@@ -14,7 +14,55 @@
       "avatar_url": null,
       "password_hash": "$2a$10$Ag3j7axn0zTm0BDnoFr2B.7PayNQLb/0X1I23UeJRgUKA33SrV8Ua",
       "created_at": "2026-11-07T10:29:39.976773Z",
-      "updated_at": "2026-11-30T11:39:40.957Z"
+      "updated_at": "2026-11-30T12:22:43.757Z"
+    },
+    "e877a81e2a7c41fba9aa7bc125b8114c": {
+      "id": "e877a81e2a7c41fba9aa7bc125b8114c",
+      "email": "test@test.com",
+      "phone": "9876543210",
+      "phone_number": "9876543210",
+      "full_name": "test",
+      "name": "test",
+      "role": "dukandar",
+      "address": "",
+      "latitude": null,
+      "longitude": null,
+      "avatar_url": null,
+      "password_hash": "$2a$10$aKCjlDVrgWeOQCWMVR3H.um0ATtVJZ8FuJFNShLgdwmsaFM0UJIVS",
+      "created_at": "2026-11-07T10:29:54.231207Z",
+      "updated_at": "2026-11-30T12:22:43.755Z"
+    },
+    "2947a45cc250488f9d33f72ace93a6c8": {
+      "id": "2947a45cc250488f9d33f72ace93a6c8",
+      "email": "rahul@test.com",
+      "phone": "9876543221",
+      "phone_number": "9876543221",
+      "full_name": "rakesh sharma",
+      "name": "rakesh sharma",
+      "role": "customer",
+      "address": "",
+      "latitude": null,
+      "longitude": null,
+      "avatar_url": null,
+      "password_hash": "$2a$10$SiI0csOMh0boZ0SQGOg2VOscsD16M1/nmZSZGKSNcMjYaCQUmsUh.",
+      "created_at": "2026-11-07T10:57:43.212053Z",
+      "updated_at": "2026-11-30T12:22:43.757Z"
+    },
+    "5a2058f22c374b88ac87b28c1d2ca27c": {
+      "id": "5a2058f22c374b88ac87b28c1d2ca27c",
+      "email": "test2@test.com",
+      "phone": "9876543216",
+      "phone_number": "9876543216",
+      "full_name": "test",
+      "name": "test",
+      "role": "customer",
+      "address": "",
+      "latitude": null,
+      "longitude": null,
+      "avatar_url": null,
+      "password_hash": "$2a$10$SiI0csOMh0boZ0SQGOg2VOscsD16M1/nmZSZGKSNcMjYaCQUmsUh.",
+      "created_at": "2026-11-30T10:18:19.651726Z",
+      "updated_at": "2026-11-30T12:22:43.757Z"
     }
   },
   "stores": {
@@ -45,7 +93,26 @@
       "special_schedule_date": "",
       "special_schedule_note": "",
       "state": "Gujarat",
-      "description": ""
+      "description": "",
+      "updated_at": "2026-11-30T12:22:43.966Z"
+    }
+  },
+  "products": {
+    "4d041fb9625640559952548ecb7521a6": {
+      "id": "4d041fb9625640559952548ecb7521a6",
+      "store_id": "b8a9307d3eb84ef5b78b9e6c17959581",
+      "name": "Amul Gold Milk 500ml",
+      "description": "",
+      "price": 34,
+      "sale_price": 34,
+      "offer_price": 34,
+      "discount_price": 0,
+      "category": "Dairy",
+      "image_url": "https://res.cloudinary.com/dc8jqw25b/image/upload/v1794050113/dukan-bari/products/nyzlacpiw50uot5vit8v.jpg",
+      "in_stock": true,
+      "is_in_stock": true,
+      "created_at": "2026-11-07T10:45:18.921907Z",
+      "updated_at": "2026-11-30T12:22:44.174Z"
     }
   }
 }
