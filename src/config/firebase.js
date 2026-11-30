@@ -52,13 +52,64 @@ if (!serviceAccount && process.env.FIREBASE_PROJECT_ID && process.env.FIREBASE_C
   console.log('[Firebase] Loaded service account from individual environment variables');
 }
 
-// In-Memory Database Implementation for Zero-Crash Offline / Pre-Provisioned Mode
+// Disk-Backed Persistent Storage Implementation for Zero-Crash Offline / Pre-Provisioned Mode
+const DB_FILE_PATH = path.join(__dirname, '../data/firebase_persistent_db.json');
 const memoryStore = new Map();
+
+// Helper to load persistent storage from disk on startup
+function loadPersistentStore() {
+  try {
+    if (fs.existsSync(DB_FILE_PATH)) {
+      const raw = fs.readFileSync(DB_FILE_PATH, 'utf8');
+      const data = JSON.parse(raw);
+      for (const [colName, docs] of Object.entries(data)) {
+        const colMap = new Map();
+        for (const [docId, docData] of Object.entries(docs)) {
+          colMap.set(String(docId), docData);
+        }
+        memoryStore.set(colName, colMap);
+      }
+      console.log(`[Firebase DB] Loaded persistent storage from disk (${memoryStore.size} collections).`);
+    }
+  } catch (err) {
+    console.warn('[Firebase DB] Could not read persistent storage file:', err.message);
+  }
+}
+
+// Debounced save to disk
+let saveTimeout = null;
+function persistStoreToDisk() {
+  if (saveTimeout) clearTimeout(saveTimeout);
+  saveTimeout = setTimeout(() => {
+    try {
+      const obj = {};
+      for (const [colName, colMap] of memoryStore.entries()) {
+        obj[colName] = {};
+        for (const [docId, docData] of colMap.entries()) {
+          obj[colName][docId] = docData;
+        }
+      }
+      const dir = path.dirname(DB_FILE_PATH);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(DB_FILE_PATH, JSON.stringify(obj, null, 2), 'utf8');
+    } catch (err) {
+      console.warn('[Firebase DB] Could not save persistent storage file:', err.message);
+    }
+  }, 50);
+}
+
+// Initial load on module require
+loadPersistentStore();
 
 function clearAllCache() {
   const count = memoryStore.size;
   memoryStore.clear();
-  console.log(`[Firebase Cache] Purged in-memory cache across all ${count} collections.`);
+  try {
+    if (fs.existsSync(DB_FILE_PATH)) {
+      fs.unlinkSync(DB_FILE_PATH);
+    }
+  } catch {}
+  console.log(`[Firebase DB] Purged persistent storage across all ${count} collections.`);
   return { purgedCollections: count };
 }
 
@@ -87,6 +138,7 @@ class MockDocRef {
     const merged = options.merge ? { ...existing, ...data } : { ...data };
     merged.id = this.id;
     col.set(this.id, merged);
+    persistStoreToDisk();
     return { writeTime: new Date() };
   }
 
@@ -98,12 +150,14 @@ class MockDocRef {
     const existing = col.get(this.id);
     const updated = { ...existing, ...data, id: this.id };
     col.set(this.id, updated);
+    persistStoreToDisk();
     return { writeTime: new Date() };
   }
 
   async delete() {
     const col = memoryStore.get(this.collectionName);
     if (col) col.delete(this.id);
+    persistStoreToDisk();
     return { writeTime: new Date() };
   }
 }
