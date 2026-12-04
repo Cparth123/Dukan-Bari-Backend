@@ -366,6 +366,12 @@ async function main() {
 
     const updOffer = await req(`${API_BASE}/offers/${offerId}`, 'PUT', { title: `Updated Deal ${ts}` }, shopToken);
     record('PUT /offers/:id', updOffer.ok && updOffer.data.offer?.title === `Updated Deal ${ts}`);
+
+    const dcOffer = await executeDataConnect(
+      `query ($id: UUID!) { offers(where: { id: { eq: $id } }) { id title } }`,
+      { id: toUUID(offerId) }
+    );
+    record('FIREBASE DB VERIFY: Offer in Cloud SQL', dcOffer.data?.offers?.[0]?.title === `Updated Deal ${ts}`);
   }
 
   // ------------------------------------------------------------------
@@ -380,6 +386,14 @@ async function main() {
   );
   enquiryId = addEnq.data.enquiry?.id;
   record('POST /enquiries', addEnq.ok && !!enquiryId);
+
+  if (enquiryId) {
+    const dcEnq = await executeDataConnect(
+      `query ($id: UUID!) { enquiries(where: { id: { eq: $id } }) { id query } }`,
+      { id: toUUID(enquiryId) }
+    );
+    record('FIREBASE DB VERIFY: Enquiry in Cloud SQL', dcEnq.data?.enquiries?.length === 1);
+  }
 
   const myEnq = await req(`${API_BASE}/enquiries/my`, 'GET', null, custToken);
   record('GET /enquiries/my', myEnq.ok && myEnq.data.enquiries.some((e) => e.id === enquiryId));
@@ -423,6 +437,12 @@ async function main() {
 
       const getMsgs = await req(`${API_BASE}/conversations/${convId}/messages`, 'GET', null, shopToken);
       record('GET /conversations/:id/messages', getMsgs.ok && getMsgs.data.messages.length > 0);
+
+      const dcMsgs = await executeDataConnect(
+        `query ($convId: UUID!) { messages(where: { conversationId: { eq: $convId } }) { id text } }`,
+        { convId: toUUID(convId) }
+      );
+      record('FIREBASE DB VERIFY: Messages in Cloud SQL', (dcMsgs.data?.messages?.length || 0) > 0);
     }
   }
 
@@ -441,6 +461,58 @@ async function main() {
 
     const getRevs = await req(`${API_BASE}/reviews/store/${storeId}`);
     record('GET /reviews/store/:storeId', getRevs.ok && getRevs.data.reviews.length > 0);
+
+    const dcRevs = await executeDataConnect(
+      `query ($storeId: UUID!) { storeReviews(where: { storeId: { eq: $storeId } }) { id rating } }`,
+      { storeId: toUUID(storeId) }
+    );
+    record('FIREBASE DB VERIFY: Review in Cloud SQL', (dcRevs.data?.storeReviews?.length || 0) > 0);
+  }
+
+  // ------------------------------------------------------------------
+  // 11B. SECURITY GUARDS & NEGATIVE FLOW CHECKS + SOCKET.IO CHECK
+  // ------------------------------------------------------------------
+  console.log('\n--- 11B. AUTH GUARDS, ROLE ENFORCEMENT & SOCKET.IO ---');
+  const badPass = await req(`${API_BASE}/auth/login`, 'POST', { email: custEmail, password: 'WrongPassword!99' });
+  record('SECURITY: Wrong Password rejected (401)', badPass.status === 401);
+
+  const badOtp = await req(`${API_BASE}/auth/verify-otp`, 'POST', {
+    email: custEmail,
+    otp: '000000',
+    purpose: 'login',
+    challengeToken: sendLoginOtp.data.challengeToken,
+  });
+  record('SECURITY: Invalid OTP rejected (400)', badOtp.status === 400);
+
+  const noAuth = await req(`${API_BASE}/auth/me`);
+  record('SECURITY: Unauthenticated /auth/me rejected (401)', noAuth.status === 401);
+
+  const roleGuard = await req(
+    `${API_BASE}/products`,
+    'POST',
+    { store_id: storeId, name: 'Unauthorized Item', price: 10 },
+    custToken
+  );
+  record('SECURITY: Customer blocked from creating Store Product (403)', roleGuard.status === 403);
+
+  try {
+    const { io } = require('socket.io-client');
+    const socketOk = await new Promise((resolve) => {
+      const sock = io(SERVER_ROOT, { auth: { token: shopToken }, transports: ['websocket'] });
+      const timer = setTimeout(() => {
+        sock.disconnect();
+        resolve(false);
+      }, 4000);
+      sock.on('connect', () => {
+        sock.emit('join_store', storeId);
+        clearTimeout(timer);
+        sock.disconnect();
+        resolve(true);
+      });
+    });
+    record('SOCKET.IO: Authenticated Realtime Connection & Store Room Join', socketOk);
+  } catch (e) {
+    record('SOCKET.IO: Connection test', false, e.message);
   }
 
   // ------------------------------------------------------------------
@@ -456,7 +528,15 @@ async function main() {
   record('POST /upload/image (Base64)', uploadRes.ok && !!uploadRes.data.url, uploadRes.data.url || uploadRes.data.error);
 
   if (uploadRes.data?.url) {
-    const delUpload = await req(`${API_BASE}/upload`, 'DELETE', { url: uploadRes.data.url }, shopToken);
+    const overwriteRes = await req(
+      `${API_BASE}/upload/image`,
+      'POST',
+      { image: TINY_PNG_BASE64, folder: 'dukan-bari/api-test', existing_url: uploadRes.data.url },
+      shopToken
+    );
+    record('POST /upload/image (Overwrite Existing Cloudinary URL)', overwriteRes.ok && overwriteRes.data.overwritten === true);
+
+    const delUpload = await req(`${API_BASE}/upload`, 'DELETE', { url: overwriteRes.data?.url || uploadRes.data.url }, shopToken);
     record('DELETE /upload', delUpload.ok);
   }
 
