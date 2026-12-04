@@ -52,72 +52,72 @@ app.use((req, res, next) => {
 });
 
 // 4. Platform Health Check
-app.get('/health', async (req, res) => {
-  const { getServiceAccount } = require('./config/firebase');
-  const { getAccessToken } = require('./config/dataconnect');
-  const sa = getServiceAccount ? getServiceAccount() : null;
-  const dcToken = await getAccessToken().catch(() => null);
-  res.json({
-    status: 'online',
-    version: '2.1.0-otp-dataconnect',
-    platform: 'Dukan Bari Node.js + Firebase Backend Server',
-    database: dcToken ? 'Firebase DataConnect (Cloud SQL PostgreSQL)' : (isMock ? 'Local In-Memory Mode' : 'Cloud Firestore'),
-    firebaseProject: sa?.project_id || sa?.projectId || null,
-    dataConnectReady: Boolean(dcToken),
-    smtpConfigured: Boolean((process.env.SMTP_USER || process.env.EMAIL_USER) && (process.env.SMTP_PASS || process.env.EMAIL_PASS)),
-    socket: 'active',
-    timestamp: new Date().toISOString()
+  app.get('/health', async (req, res) => {
+    const { getServiceAccount } = require('./config/firebase');
+    const { getAccessToken } = require('./config/dataconnect');
+    const sa = getServiceAccount ? getServiceAccount() : null;
+    const dcToken = await getAccessToken().catch(() => null);
+    res.json({
+      status: 'online',
+      version: '2.1.0-otp-dataconnect',
+      platform: 'Dukan Bari Node.js + Firebase Backend Server',
+      database: dcToken ? 'Firebase DataConnect (Cloud SQL PostgreSQL)' : (isMock ? 'Local In-Memory Mode' : 'Cloud Firestore'),
+      firebaseProject: sa?.project_id || sa?.projectId || null,
+      dataConnectReady: Boolean(dcToken),
+      smtpConfigured: Boolean((process.env.SMTP_USER || process.env.EMAIL_USER) && (process.env.SMTP_PASS || process.env.EMAIL_PASS)),
+      socket: 'active',
+      timestamp: new Date().toISOString()
+    });
   });
-});
 
-// 5. Mount API Routes
-app.all(['/api/reset-database', '/api/dev/reset-database'], (req, res) => {
-  const { clearAllCache } = require('./config/firebase');
-  const cacheResult = clearAllCache ? clearAllCache() : { purgedCollections: 0 };
-  return res.json({
-    success: true,
-    message: 'Database memory cache wiped clean. All stale stores, users, and sessions have been reset.',
-    details: cacheResult
+  // 5. Mount API Routes
+  app.all(['/api/reset-database', '/api/dev/reset-database'], (req, res) => {
+    const { clearAllCache } = require('./config/firebase');
+    const cacheResult = clearAllCache ? clearAllCache() : { purgedCollections: 0 };
+    return res.json({
+      success: true,
+      message: 'Database memory cache wiped clean. All stale stores, users, and sessions have been reset.',
+      details: cacheResult
+    });
   });
-});
-app.use('/api/auth', authRoutes);
-app.use('/api/stores', storeRoutes);
-app.use('/api/products', productRoutes);
-app.use('/api/conversations', conversationRoutes);
-app.use('/api/enquiries', enquiryRoutes);
-app.use('/api/offers', offerRoutes);
-app.use('/api/reviews', reviewRoutes);
-app.use('/api/upload', uploadRoutes);
+  app.use('/api/auth', authRoutes);
+  app.use('/api/stores', storeRoutes);
+  app.use('/api/products', productRoutes);
+  app.use('/api/conversations', conversationRoutes);
+  app.use('/api/enquiries', enquiryRoutes);
+  app.use('/api/offers', offerRoutes);
+  app.use('/api/reviews', reviewRoutes);
+  app.use('/api/upload', uploadRoutes);
 
-// 6. 404 Handler
-app.use((req, res) => {
-  res.status(404).json({
-    success: false,
-    error: `API Route not found: ${req.method} ${req.originalUrl}`
+  // 6. 404 Handler
+  app.use((req, res) => {
+    res.status(404).json({
+      success: false,
+      error: `API Route not found: ${req.method} ${req.originalUrl}`
+    });
   });
-});
 
-// 7. Global Error Handler
-app.use((err, req, res, next) => {
-  console.error('[Server Error]', err);
-  res.status(err.status || 500).json({
-    success: false,
-    error: err.message || 'Internal server error'
+  // 7. Global Error Handler
+  app.use((err, req, res, next) => {
+    console.error('[Server Error]', err);
+    res.status(err.status || 500).json({
+      success: false,
+      error: err.message || 'Internal server error'
+    });
   });
-});
 
-// 8. Start Server
-const PORT = process.env.PORT || 5000;
+  // 8. Start Server
+  const PORT = process.env.PORT || 5000;
 
-if (process.env.NODE_ENV !== 'test') {
-  server.listen(PORT, () => {
-    console.log('========================================================');
-    console.log(`🚀 DUKAN BARI BACKEND RUNNING ON http://localhost:${PORT}`);
-    console.log(`   Database: ${isMock ? 'In-Memory / Local Mode' : 'Cloud Firestore'}`);
-    console.log(`   Socket.io: Ready for live chat, bids & radar`);
-    console.log('========================================================');
-  });
-}
+  if (process.env.NODE_ENV !== 'test') {
+    server.listen(PORT, () => {
+      console.log('========================================================');
+      console.log(`🚀 DUKAN BARI BACKEND RUNNING ON http://localhost:${PORT}`);
+      console.log(`   Database: ${isMock ? 'In-Memory / Local Mode' : 'Cloud Firestore'}`);
+      console.log(`   Socket.io: Ready for live chat, bids & radar`);
+      console.log('========================================================');
+    });
+  }
 
-module.exports = { app, server };
+  module.exports = { app, server };
 

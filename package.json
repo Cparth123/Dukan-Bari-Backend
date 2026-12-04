@@ -10,7 +10,6 @@
     "db:test": "node src/scripts/test-db.js",
     "test:server": "node src/scripts/test-server.js",
     "test:multi": "node src/scripts/test-multi-client.js",
-    "test:web": "node src/scripts/test-web-integration.js",
     "test:apis": "node src/scripts/test-all-apis-one-by-one.js"
   },
   "keywords": [

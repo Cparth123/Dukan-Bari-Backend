@@ -208,36 +208,36 @@ class EnquiryModel {
         }
       `;
       const res = await executeDataConnect(q);
-      if (Array.isArray(res.data?.enquiries)) {
-        let list = res.data.enquiries.map(e => ({
-          id: e.id,
-          customer_id: e.customerId,
-          category: e.category,
-          query: e.query,
-          description: e.description,
-          budget: e.budget,
-          latitude: e.latitude,
-          longitude: e.longitude,
-          radius_km: e.radiusKm,
-          status: e.status,
-          created_at: e.createdAt
-        }));
-        if (category && category !== 'All') {
-          list = list.filter(e => (e.category || '').toLowerCase().includes(category.toLowerCase()));
+        if (Array.isArray(res.data?.enquiries)) {
+          let list = res.data.enquiries.map(e => ({
+            id: e.id,
+            customer_id: e.customerId,
+            category: e.category,
+            query: e.query,
+            description: e.description,
+            budget: e.budget,
+            latitude: e.latitude,
+            longitude: e.longitude,
+            radius_km: e.radiusKm,
+            status: e.status,
+            created_at: e.createdAt
+          }));
+          if (category && category !== 'All') {
+            list = list.filter(e => (e.category || '').toLowerCase().includes(category.toLowerCase()));
+          }
+          return list;
         }
-        return list;
+      } catch (err) {
+        console.warn('[Firebase DataConnect] listNearby enquiries notice:', err.message);
       }
-    } catch (err) {
-      console.warn('[Firebase DataConnect] listNearby enquiries notice:', err.message);
-    }
 
-    let query = db.collection(COLLECTION_ENQUIRIES).where('status', '==', 'open');
-    if (category && category !== 'All') {
-      query = query.where('category', '==', category);
+      let query = db.collection(COLLECTION_ENQUIRIES).where('status', '==', 'open');
+      if (category && category !== 'All') {
+        query = query.where('category', '==', category);
+      }
+      const snap = await query.limit(50).get();
+      return snap.docs.map(d => d.data());
     }
-    const snap = await query.limit(50).get();
-    return snap.docs.map(d => d.data());
-  }
 
   static async addResponse(responseData) {
     const response = this.sanitizeResponse(responseData);

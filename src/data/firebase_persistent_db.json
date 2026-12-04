@@ -155,6 +155,86 @@
       "attempts": 0,
       "expires_at": 1796382605262,
       "created_at": "2026-12-04T11:00:05.262Z"
+    },
+    "signup_YXBpX2N1c3RfMTc5NjM4NTkwMDQ3MUBleGFtcGxlLmNvbQ": {
+      "id": "signup_YXBpX2N1c3RfMTc5NjM4NTkwMDQ3MUBleGFtcGxlLmNvbQ",
+      "email": "api_cust_1796385900471@example.com",
+      "purpose": "signup",
+      "otp_hmac": "2eb5d74ec5e9243d1f85bf8475525d0c051bb6d7196c5e9bbbca3cf3d5a60082",
+      "verified": false,
+      "attempts": 0,
+      "expires_at": 1796386500644,
+      "created_at": "2026-12-04T12:05:00.651Z"
+    },
+    "signup_YXBpX3Nob3BfMTc5NjM4NTkwMDQ3MUBleGFtcGxlLmNvbQ": {
+      "id": "signup_YXBpX3Nob3BfMTc5NjM4NTkwMDQ3MUBleGFtcGxlLmNvbQ",
+      "email": "api_shop_1796385900471@example.com",
+      "purpose": "signup",
+      "otp_hmac": "a70eb3acba7967dd0c4f36426ee453c33cd544e97fc7d4b7ac48d6ddeb3b4c27",
+      "verified": false,
+      "attempts": 0,
+      "expires_at": 1796386507593,
+      "created_at": "2026-12-04T12:05:07.593Z"
+    },
+    "login_YXBpX2N1c3RfMTc5NjM4NTkwMDQ3MUBleGFtcGxlLmNvbQ": {
+      "id": "login_YXBpX2N1c3RfMTc5NjM4NTkwMDQ3MUBleGFtcGxlLmNvbQ",
+      "email": "api_cust_1796385900471@example.com",
+      "purpose": "login",
+      "otp_hmac": "99a7446a09c05ff05f0a96602c9d2a0b3cff8da09957435220b66ca479b33773",
+      "verified": false,
+      "attempts": 1,
+      "expires_at": 1796386516046,
+      "created_at": "2026-12-04T12:05:16.046Z"
+    },
+    "forgot_password_YXBpX2N1c3RfMTc5NjM4NTkwMDQ3MUBleGFtcGxlLmNvbQ": {
+      "id": "forgot_password_YXBpX2N1c3RfMTc5NjM4NTkwMDQ3MUBleGFtcGxlLmNvbQ",
+      "email": "api_cust_1796385900471@example.com",
+      "purpose": "forgot_password",
+      "otp_hmac": "8d8184b1129dde35b586280e486fd0ba341056f3d44e57a68aa8aa32ab3b39a9",
+      "verified": false,
+      "attempts": 0,
+      "expires_at": 1796386523724,
+      "created_at": "2026-12-04T12:05:23.724Z"
+    },
+    "signup_YXBpX2N1c3RfMTc5NjM4ODI3MjcxNEBleGFtcGxlLmNvbQ": {
+      "id": "signup_YXBpX2N1c3RfMTc5NjM4ODI3MjcxNEBleGFtcGxlLmNvbQ",
+      "email": "api_cust_1796388272714@example.com",
+      "purpose": "signup",
+      "otp_hmac": "d7480d3cd1910159194321ce8158f46d04db3fd363f8507b333801b0d3d5367a",
+      "verified": false,
+      "attempts": 0,
+      "expires_at": 1796388872777,
+      "created_at": "2026-12-04T12:44:32.777Z"
+    },
+    "signup_YXBpX3Nob3BfMTc5NjM4ODI3MjcxNEBleGFtcGxlLmNvbQ": {
+      "id": "signup_YXBpX3Nob3BfMTc5NjM4ODI3MjcxNEBleGFtcGxlLmNvbQ",
+      "email": "api_shop_1796388272714@example.com",
+      "purpose": "signup",
+      "otp_hmac": "c1b642836cc7ba003e903487814a96ac97c54ef62366c3dfd31cdbb2f6b7aad2",
+      "verified": false,
+      "attempts": 0,
+      "expires_at": 1796388880549,
+      "created_at": "2026-12-04T12:44:40.549Z"
+    },
+    "login_YXBpX2N1c3RfMTc5NjM4ODI3MjcxNEBleGFtcGxlLmNvbQ": {
+      "id": "login_YXBpX2N1c3RfMTc5NjM4ODI3MjcxNEBleGFtcGxlLmNvbQ",
+      "email": "api_cust_1796388272714@example.com",
+      "purpose": "login",
+      "otp_hmac": "87ec4d1b1d79e6ac575ecaeed9a0ac7ff3a677d68be29056b6589fe0de924432",
+      "verified": false,
+      "attempts": 1,
+      "expires_at": 1796388890458,
+      "created_at": "2026-12-04T12:44:50.458Z"
+    },
+    "forgot_password_YXBpX2N1c3RfMTc5NjM4ODI3MjcxNEBleGFtcGxlLmNvbQ": {
+      "id": "forgot_password_YXBpX2N1c3RfMTc5NjM4ODI3MjcxNEBleGFtcGxlLmNvbQ",
+      "email": "api_cust_1796388272714@example.com",
+      "purpose": "forgot_password",
+      "otp_hmac": "12b7071686b4e63ec2239d10ed75c527478e207f05b77fdecc3d2daeed3a8481",
+      "verified": false,
+      "attempts": 0,
+      "expires_at": 1796388894104,
+      "created_at": "2026-12-04T12:44:54.104Z"
     }
   },
   "offers": {},
@@ -168,6 +248,24 @@
       "price": 185,
       "status": "pending",
       "created_at": "2026-12-04T11:00:24.625Z"
+    },
+    "31c3cd47-9c0c-4ee7-b769-4af372fd5bd9": {
+      "id": "31c3cd47-9c0c-4ee7-b769-4af372fd5bd9",
+      "enquiry_id": "c7cf803bf6514373a90735fdb032606d",
+      "store_id": "7d1e3191437d4f4091e40869ea5c2795",
+      "message": "Ready at counter!",
+      "price": 185,
+      "status": "pending",
+      "created_at": "2026-12-04T12:05:35.991Z"
+    },
+    "3d95d123-079f-4669-91f9-c34f247adc92": {
+      "id": "3d95d123-079f-4669-91f9-c34f247adc92",
+      "enquiry_id": "c97c6b37b982434eb8294e310c50baca",
+      "store_id": "69b4f1a6940a4fe7a001e936639c1ff1",
+      "message": "Ready at counter!",
+      "price": 185,
+      "status": "pending",
+      "created_at": "2026-12-04T12:45:07.427Z"
     }
   },
   "conversations": {
@@ -177,6 +275,20 @@
       "updated_at": "2026-12-04T11:00:27.340Z",
       "unread_count_store": 0,
       "id": "cfa8484988784b90aa3a76bf8f70a45d"
+    },
+    "99a9a54595f04ef18fb3924fb8a3df9c": {
+      "last_message": "Hello test 1796385900471",
+      "last_message_at": "2026-12-04T12:05:37.789Z",
+      "updated_at": "2026-12-04T12:05:37.789Z",
+      "unread_count_store": 0,
+      "id": "99a9a54595f04ef18fb3924fb8a3df9c"
+    },
+    "26bcaf33fde84f07a00782bdd5d2d16e": {
+      "last_message": "Hello test 1796388272714",
+      "last_message_at": "2026-12-04T12:45:11.943Z",
+      "updated_at": "2026-12-04T12:45:11.943Z",
+      "unread_count_store": 0,
+      "id": "26bcaf33fde84f07a00782bdd5d2d16e"
     }
   },
   "messages": {},

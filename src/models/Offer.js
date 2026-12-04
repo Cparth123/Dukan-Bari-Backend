@@ -125,28 +125,28 @@ class OfferModel {
         }
       `;
       const res = await executeDataConnect(q);
-      if (Array.isArray(res.data?.offers)) {
-        return res.data.offers.map(o => ({
-          id: o.id,
-          store_id: o.storeId,
-          title: o.title,
-          description: o.description,
-          discount_tag: o.discountTag,
-          radius_km: o.radiusKm,
-          is_active: o.isActive,
-          created_at: o.createdAt
-        }));
+        if (Array.isArray(res.data?.offers)) {
+          return res.data.offers.map(o => ({
+            id: o.id,
+            store_id: o.storeId,
+            title: o.title,
+            description: o.description,
+            discount_tag: o.discountTag,
+            radius_km: o.radiusKm,
+            is_active: o.isActive,
+            created_at: o.createdAt
+          }));
+        }
+      } catch (err) {
+        console.warn('[Firebase DataConnect] listActive offers notice:', err.message);
       }
-    } catch (err) {
-      console.warn('[Firebase DataConnect] listActive offers notice:', err.message);
-    }
 
-    const snap = await db.collection(COLLECTION)
-      .where('is_active', '==', true)
-      .limit(limit)
-      .get();
-    return snap.docs.map(d => d.data());
-  }
+      const snap = await db.collection(COLLECTION)
+        .where('is_active', '==', true)
+        .limit(limit)
+        .get();
+      return snap.docs.map(d => d.data());
+    }
 
   static async create(offerData) {
     const offer = this.sanitize(offerData);
