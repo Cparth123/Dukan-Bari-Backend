@@ -6,6 +6,7 @@ const { db } = require('../config/firebase');
 const { generateToken, requireAuth } = require('../middleware/auth');
 const { verifyGoogleToken } = require('../services/googleAuth');
 const { deleteFromCloudinary } = require('../config/cloudinary');
+const { createAndSendOtp, verifyOtpCode, verifyVerificationToken } = require('../services/emailService');
 
 // 1. Register User (Customer or Dukandar)
 router.post('/register', async (req, res) => {
@@ -225,10 +226,149 @@ router.post('/login', async (req, res) => {
   }
 });
 
-// 2.1 Password Reset
-router.post('/reset-password', async (req, res) => {
+// Helper: Resolve identifier (email or phone) to user record
+async function findUserByIdentifier(identifier, fallbackEmail, fallbackPhone) {
+  const cleanId = String(identifier || '').trim();
+  if (!cleanId && !fallbackEmail && !fallbackPhone) return null;
+  if (cleanId.includes('@')) {
+    return (await User.findByEmail(cleanId)) || (fallbackPhone ? await User.findByPhone(fallbackPhone) : null);
+  }
+  const byPhone = await User.findByPhone(cleanId || fallbackPhone);
+  if (byPhone) return byPhone;
+  return (fallbackEmail ? await User.findByEmail(fallbackEmail) : null) || await User.findByEmail(cleanId);
+}
+
+// 2.0A Send Email OTP (for Login, Signup, and Forgot Password)
+router.post('/send-otp', async (req, res) => {
   try {
-    const { contact, email, phone, new_password, newPassword } = req.body;
+    const { email, contact, phone, purpose = 'login', full_name } = req.body;
+    const cleanPurpose = ['login', 'signup', 'forgot_password'].includes(purpose) ? purpose : 'login';
+    const rawIdentifier = String(email || contact || phone || '').trim();
+
+    if (!rawIdentifier) {
+      return res.status(400).json({ success: false, error: 'Please provide an email address or registered mobile number.' });
+    }
+
+    let targetEmail = rawIdentifier.includes('@') ? rawIdentifier.toLowerCase().trim() : '';
+    let resolvedName = full_name || '';
+
+    if (cleanPurpose === 'login' || cleanPurpose === 'forgot_password') {
+      const user = await findUserByIdentifier(rawIdentifier, email, phone);
+      if (!user) {
+        return res.status(404).json({ success: false, error: 'No account found with this email or mobile number.' });
+      }
+      targetEmail = user.email ? String(user.email).toLowerCase().trim() : targetEmail;
+      resolvedName = resolvedName || user.full_name || '';
+      if (!targetEmail || !targetEmail.includes('@')) {
+        return res.status(400).json({ success: false, error: 'No email address is linked to this account.' });
+      }
+    } else {
+      if (!targetEmail || !targetEmail.includes('@') || !targetEmail.includes('.')) {
+        return res.status(400).json({ success: false, error: 'Please enter a valid email address for OTP verification.' });
+      }
+    }
+
+    const otpResult = await createAndSendOtp({
+      email: targetEmail,
+      purpose: cleanPurpose,
+      fullName: resolvedName
+    });
+
+    return res.json({
+      success: true,
+      message: `Verification OTP sent to ${otpResult.maskedEmail}`,
+      ...otpResult
+    });
+  } catch (err) {
+    console.error('[Auth] Send OTP error:', err.message);
+    return res.status(500).json({ success: false, error: 'Failed to send OTP: ' + err.message });
+  }
+});
+
+// 2.0B Verify Email OTP (for Login, Signup, and Forgot Password)
+router.post('/verify-otp', async (req, res) => {
+  try {
+    const { email, contact, phone, otp, purpose = 'login', challengeToken } = req.body;
+    const cleanPurpose = ['login', 'signup', 'forgot_password'].includes(purpose) ? purpose : 'login';
+    const rawIdentifier = String(email || contact || phone || '').trim();
+
+    let targetEmail = rawIdentifier.includes('@') ? rawIdentifier.toLowerCase().trim() : '';
+    let foundUser = null;
+
+    if (!targetEmail && rawIdentifier) {
+      foundUser = await findUserByIdentifier(rawIdentifier, email, phone);
+      targetEmail = foundUser?.email || '';
+    }
+
+    if (!targetEmail) {
+      return res.status(400).json({ success: false, error: 'Email address is required to verify OTP.' });
+    }
+
+    const verification = await verifyOtpCode({
+      email: targetEmail,
+      purpose: cleanPurpose,
+      otp,
+      challengeToken
+    });
+
+    if (!verification.valid) {
+      return res.status(400).json({ success: false, error: verification.error });
+    }
+
+    if (cleanPurpose === 'login') {
+      const user = foundUser || await User.findByEmail(targetEmail);
+      if (!user) {
+        return res.status(404).json({ success: false, error: 'Account not found. Please sign up first.' });
+      }
+      const token = generateToken(user);
+      let store = user.role === 'dukandar' ? await Store.findByOwnerId(user.id) : null;
+      if (user.role === 'dukandar' && !store) {
+        try {
+          store = await Store.create({
+            owner_id: user.id,
+            name: `${user.full_name || 'Partner'}'s Dukan`,
+            category: 'Grocery',
+            phone: user.phone || ''
+          });
+        } catch {}
+      }
+
+      return res.json({
+        success: true,
+        verified: true,
+        message: 'OTP verified and signed in successfully!',
+        verificationToken: verification.verificationToken,
+        token,
+        user: {
+          id: user.id,
+          email: user.email,
+          phone: user.phone,
+          full_name: user.full_name,
+          role: user.role,
+          avatar_url: user.avatar_url
+        },
+        store: store ? { id: store.id, name: store.name, is_live_open: store.is_live_open } : null
+      });
+    }
+
+    return res.json({
+      success: true,
+      verified: true,
+      message: 'Email OTP verified successfully!',
+      email: verification.email,
+      purpose: verification.purpose,
+      verificationToken: verification.verificationToken
+    });
+  } catch (err) {
+    console.error('[Auth] Verify OTP error:', err.message);
+    return res.status(500).json({ success: false, error: 'OTP verification failed: ' + err.message });
+  }
+});
+
+// Shared Password Reset Handler
+async function handleResetPassword(req, res) {
+  try {
+    const { contact, email, phone, new_password, newPassword, verificationToken, otp, challengeToken } = req.body;
     const identifier = String(contact || email || phone || '').trim();
     const newPass = String(new_password || newPassword || 'password123').trim();
 
@@ -236,16 +376,26 @@ router.post('/reset-password', async (req, res) => {
       return res.status(400).json({ success: false, error: 'Please enter your registered mobile number or email.' });
     }
 
-    let user = null;
-    if (identifier.includes('@')) {
-      user = await User.findByEmail(identifier);
-    } else {
-      user = await User.findByPhone(identifier);
-      if (!user) user = await User.findByEmail(identifier);
-    }
-
+    const user = await findUserByIdentifier(identifier, email, phone);
     if (!user) {
       return res.status(404).json({ success: false, error: 'No account found with this mobile or email.' });
+    }
+
+    // If verificationToken or OTP is provided, validate it before changing password
+    if (verificationToken) {
+      if (!verifyVerificationToken(verificationToken, user.email, 'forgot_password')) {
+        return res.status(400).json({ success: false, error: 'Invalid or expired OTP verification session.' });
+      }
+    } else if (otp) {
+      const otpCheck = await verifyOtpCode({
+        email: user.email,
+        purpose: 'forgot_password',
+        otp,
+        challengeToken
+      });
+      if (!otpCheck.valid) {
+        return res.status(400).json({ success: false, error: otpCheck.error });
+      }
     }
 
     const passwordHash = await bcrypt.hash(newPass, 10);
@@ -259,43 +409,11 @@ router.post('/reset-password', async (req, res) => {
     console.error('[Auth] Reset password error:', err.message);
     return res.status(500).json({ success: false, error: 'Password reset failed: ' + err.message });
   }
-});
+}
 
-// Alias for forgot-password
-router.post('/forgot-password', async (req, res) => {
-  try {
-    const { contact, email, phone, new_password, newPassword } = req.body;
-    const identifier = String(contact || email || phone || '').trim();
-    const newPass = String(new_password || newPassword || 'password123').trim();
-
-    if (!identifier) {
-      return res.status(400).json({ success: false, error: 'Please enter your registered mobile number or email.' });
-    }
-
-    let user = null;
-    if (identifier.includes('@')) {
-      user = await User.findByEmail(identifier);
-    } else {
-      user = await User.findByPhone(identifier);
-      if (!user) user = await User.findByEmail(identifier);
-    }
-
-    if (!user) {
-      return res.status(404).json({ success: false, error: 'No account found with this mobile or email.' });
-    }
-
-    const passwordHash = await bcrypt.hash(newPass, 10);
-    await User.update(user.id, { password_hash: passwordHash });
-
-    return res.json({
-      success: true,
-      message: 'Password reset successfully! You can now log in.'
-    });
-  } catch (err) {
-    console.error('[Auth] Forgot password error:', err.message);
-    return res.status(500).json({ success: false, error: 'Password reset failed: ' + err.message });
-  }
-});
+// 2.1 Password Reset & Forgot Password Alias
+router.post('/reset-password', handleResetPassword);
+router.post('/forgot-password', handleResetPassword);
 
 // 3. Google Sign-In Verification
 router.post('/google', async (req, res) => {

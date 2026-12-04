@@ -208,7 +208,7 @@ class EnquiryModel {
         }
       `;
       const res = await executeDataConnect(q);
-      if (res.data?.enquiries && res.data.enquiries.length > 0) {
+      if (Array.isArray(res.data?.enquiries)) {
         let list = res.data.enquiries.map(e => ({
           id: e.id,
           customer_id: e.customerId,

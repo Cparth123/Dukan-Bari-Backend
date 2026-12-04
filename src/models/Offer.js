@@ -125,7 +125,7 @@ class OfferModel {
         }
       `;
       const res = await executeDataConnect(q);
-      if (res.data?.offers && res.data.offers.length > 0) {
+      if (Array.isArray(res.data?.offers)) {
         return res.data.offers.map(o => ({
           id: o.id,
           store_id: o.storeId,

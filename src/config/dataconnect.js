@@ -118,6 +118,9 @@ async function executeDataConnect(query, variables = {}) {
     });
 
     const json = await res.json();
+    if (json && Array.isArray(json.errors) && json.errors.length > 0) {
+      console.error('[DataConnect] GraphQL errors:', JSON.stringify(json.errors));
+    }
     return json;
   } catch (err) {
     console.error('[DataConnect] HTTP execution error:', err.message);

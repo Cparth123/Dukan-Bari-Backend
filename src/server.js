@@ -52,11 +52,19 @@ app.use((req, res, next) => {
 });
 
 // 4. Platform Health Check
-app.get('/health', (req, res) => {
+app.get('/health', async (req, res) => {
+  const { getServiceAccount } = require('./config/firebase');
+  const { getAccessToken } = require('./config/dataconnect');
+  const sa = getServiceAccount ? getServiceAccount() : null;
+  const dcToken = await getAccessToken().catch(() => null);
   res.json({
     status: 'online',
+    version: '2.1.0-otp-dataconnect',
     platform: 'Dukan Bari Node.js + Firebase Backend Server',
-    database: isMock ? 'Local In-Memory Mode' : 'Cloud Firestore',
+    database: dcToken ? 'Firebase DataConnect (Cloud SQL PostgreSQL)' : (isMock ? 'Local In-Memory Mode' : 'Cloud Firestore'),
+    firebaseProject: sa?.project_id || sa?.projectId || null,
+    dataConnectReady: Boolean(dcToken),
+    smtpConfigured: Boolean((process.env.SMTP_USER || process.env.EMAIL_USER) && (process.env.SMTP_PASS || process.env.EMAIL_PASS)),
     socket: 'active',
     timestamp: new Date().toISOString()
   });

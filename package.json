@@ -10,7 +10,8 @@
     "db:test": "node src/scripts/test-db.js",
     "test:server": "node src/scripts/test-server.js",
     "test:multi": "node src/scripts/test-multi-client.js",
-    "test:web": "node src/scripts/test-web-integration.js"
+    "test:web": "node src/scripts/test-web-integration.js",
+    "test:apis": "node src/scripts/test-all-apis-one-by-one.js"
   },
   "keywords": [
     "dukan-bari",
@@ -34,6 +35,7 @@
     "google-auth-library": "^9.15.0",
     "jsonwebtoken": "^9.0.2",
     "multer": "^1.4.5-lts.1",
+    "nodemailer": "^10.6.3",
     "socket.io": "^4.8.1",
     "socket.io-client": "^4.8.4",
     "uuid": "^10.0.0"
