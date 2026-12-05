@@ -205,7 +205,9 @@ class ProductModel {
         dataPayload.salePrice = parseFloat(updates.sale_price !== undefined ? updates.sale_price : updates.offer_price);
       }
       if (updates.category) dataPayload.category = updates.category;
-      if (updates.image_url || updates.imageUrl) dataPayload.imageUrl = updates.image_url || updates.imageUrl;
+      if (updates.image_url !== undefined || updates.imageUrl !== undefined) {
+        dataPayload.imageUrl = updates.image_url !== undefined ? (updates.image_url || null) : (updates.imageUrl || null);
+      }
       if (updates.in_stock !== undefined || updates.is_in_stock !== undefined) {
         dataPayload.inStock = Boolean(updates.in_stock !== undefined ? updates.in_stock : updates.is_in_stock);
       }

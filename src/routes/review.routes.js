@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { Review } = require('../models');
 const { optionalAuth } = require('../middleware/auth');
+const { getIO } = require('../socket');
 
 // 1. Get Reviews for Store
 router.get('/store/:storeId', async (req, res) => {
@@ -47,6 +48,14 @@ router.post('/', optionalAuth, async (req, res) => {
       comment: comment || '',
       photos: Array.isArray(photos) ? photos : []
     });
+
+    try {
+      const io = getIO();
+      const ev = { storeId: String(store_id), store_id: String(store_id), review };
+      io.emit('new_review', ev);
+      io.to('radar').emit('new_review', ev);
+      io.to(`store:${store_id}`).emit('new_review', ev);
+    } catch {}
 
     return res.status(201).json({ success: true, review });
   } catch (err) {

@@ -109,20 +109,29 @@ router.put('/:id', requireAuth, requireRole('dukandar', 'superadmin'), async (re
 
     const updated = await Store.update(req.params.id, req.body);
 
-    if (req.body.is_live_open !== undefined) {
-      try {
-        const io = getIO();
-        const payload = {
+    try {
+      const io = getIO();
+      const updatePayload = {
+        storeId: String(req.params.id),
+        store_id: String(req.params.id),
+        store: updated
+      };
+      io.emit('store_updated', updatePayload);
+      io.to('radar').emit('store_updated', updatePayload);
+      io.to(`store:${req.params.id}`).emit('store_updated', updatePayload);
+
+      if (req.body.is_live_open !== undefined) {
+        const statusPayload = {
           storeId: String(req.params.id),
           store_id: String(req.params.id),
           is_live_open: Boolean(req.body.is_live_open),
           isLiveOpen: Boolean(req.body.is_live_open)
         };
-        io.emit('store_status_changed', payload);
-        io.to('radar').emit('store_status_changed', payload);
-        io.to(`store:${req.params.id}`).emit('store_status_changed', payload);
-      } catch (e) {}
-    }
+        io.emit('store_status_changed', statusPayload);
+        io.to('radar').emit('store_status_changed', statusPayload);
+        io.to(`store:${req.params.id}`).emit('store_status_changed', statusPayload);
+      }
+    } catch (e) {}
 
     return res.json({ success: true, store: updated, is_live_open: updated?.is_live_open ?? true });
   } catch (err) {

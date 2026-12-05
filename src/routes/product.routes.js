@@ -3,6 +3,7 @@ const router = express.Router();
 const { Product, Store } = require('../models');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const { deleteFromCloudinary } = require('../config/cloudinary');
+const { getIO } = require('../socket');
 
 // 1. List Products by Store
 router.get('/store/:storeId', async (req, res) => {
@@ -55,6 +56,14 @@ router.post('/', requireAuth, requireRole('dukandar', 'superadmin'), async (req,
       video_url
     });
 
+    try {
+      const io = getIO();
+      const ev = { storeId: String(targetStoreId), store_id: String(targetStoreId), product };
+      io.emit('product_added', ev);
+      io.to('radar').emit('product_added', ev);
+      io.to(`store:${targetStoreId}`).emit('product_added', ev);
+    } catch {}
+
     return res.status(201).json({ success: true, product });
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });
@@ -75,6 +84,16 @@ router.put('/:id', requireAuth, requireRole('dukandar', 'superadmin'), async (re
     }
 
     const updated = await Product.update(req.params.id, req.body);
+
+    try {
+      const io = getIO();
+      const sid = String(updated?.store_id || product.store_id || '');
+      const ev = { storeId: sid, store_id: sid, product: updated };
+      io.emit('product_updated', ev);
+      io.to('radar').emit('product_updated', ev);
+      if (sid) io.to(`store:${sid}`).emit('product_updated', ev);
+    } catch {}
+
     return res.json({ success: true, product: updated });
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });
@@ -90,7 +109,17 @@ router.delete('/:id', requireAuth, requireRole('dukandar', 'superadmin'), async 
       if (img) deleteFromCloudinary(img).catch(() => {});
     }
 
+    const storeId = product?.store_id ? String(product.store_id) : '';
     await Product.delete(req.params.id);
+
+    try {
+      const io = getIO();
+      const ev = { storeId, store_id: storeId, productId: String(req.params.id), id: String(req.params.id) };
+      io.emit('product_deleted', ev);
+      io.to('radar').emit('product_deleted', ev);
+      if (storeId) io.to(`store:${storeId}`).emit('product_deleted', ev);
+    } catch {}
+
     return res.json({ success: true, message: 'Product deleted' });
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });

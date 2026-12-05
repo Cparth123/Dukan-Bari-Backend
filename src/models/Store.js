@@ -43,6 +43,39 @@ class StoreModel {
     };
   }
 
+  static mapCloudSqlStore(s, cached = {}) {
+    return {
+      ...cached,
+      id: s.id,
+      owner_id: s.ownerId,
+      name: s.name,
+      store_name: s.name,
+      category: s.category,
+      business_offering_type: s.businessOfferingType || cached.business_offering_type || 'product_selling',
+      address: s.address,
+      address_line: s.address,
+      state: s.state || cached.state || 'Gujarat',
+      city: s.city || cached.city || 'Surat',
+      pincode: s.pincode || cached.pincode || '395004',
+      phone: s.phone,
+      phone_contact: s.phone,
+      whatsapp_number: s.whatsappNumber || cached.whatsapp_number || s.phone,
+      standard_open_time: s.standardOpenTime || cached.standard_open_time || '08:30 AM',
+      standard_close_time: s.standardCloseTime || cached.standard_close_time || '10:00 PM',
+      special_schedule_date: s.specialScheduleDate || cached.special_schedule_date || '',
+      special_schedule_note: s.specialScheduleNote || cached.special_schedule_note || '',
+      latitude: s.latitude,
+      longitude: s.longitude,
+      is_live_open: s.isLiveOpen,
+      rating: s.rating !== undefined && s.rating !== null ? s.rating : (cached.rating || 4.8),
+      review_count: s.reviewCount !== undefined && s.reviewCount !== null ? s.reviewCount : (cached.review_count || 0),
+      banner_url: s.bannerUrl !== undefined && s.bannerUrl !== null ? s.bannerUrl : (cached.banner_url || null),
+      logo_url: s.logoUrl !== undefined && s.logoUrl !== null ? s.logoUrl : (cached.logo_url || null),
+      description: s.description !== undefined && s.description !== null ? s.description : (cached.description || ''),
+      created_at: s.createdAt || cached.created_at
+    };
+  }
+
   static async findById(id) {
     if (!id) return null;
     const formattedId = toUUID(id);
@@ -56,10 +89,17 @@ class StoreModel {
             ownerId
             name
             category
+            businessOfferingType
             address
+            state
             city
             pincode
             phone
+            whatsappNumber
+            standardOpenTime
+            standardCloseTime
+            specialScheduleDate
+            specialScheduleNote
             latitude
             longitude
             isLiveOpen
@@ -67,6 +107,7 @@ class StoreModel {
             reviewCount
             bannerUrl
             logoUrl
+            description
             createdAt
           }
         }
@@ -78,36 +119,7 @@ class StoreModel {
         const cachedDoc = await db.collection(COLLECTION).doc(String(s.id)).get();
         const cached = cachedDoc.exists ? cachedDoc.data() : {};
 
-        const storeObj = {
-          ...cached,
-          id: s.id,
-          owner_id: s.ownerId,
-          name: s.name,
-          store_name: s.name,
-          category: s.category,
-          address: s.address,
-          address_line: s.address,
-          city: s.city,
-          pincode: s.pincode,
-          phone: s.phone,
-          phone_contact: s.phone,
-          latitude: s.latitude,
-          longitude: s.longitude,
-          is_live_open: s.isLiveOpen,
-          rating: s.rating || cached.rating || 4.8,
-          review_count: s.reviewCount || cached.review_count || 12,
-          banner_url: s.bannerUrl || cached.banner_url,
-          logo_url: s.logoUrl || cached.logo_url,
-          created_at: s.createdAt,
-          business_offering_type: cached.business_offering_type || 'product_selling',
-          whatsapp_number: cached.whatsapp_number || s.phone,
-          standard_open_time: cached.standard_open_time || '08:30 AM',
-          standard_close_time: cached.standard_close_time || '10:00 PM',
-          special_schedule_date: cached.special_schedule_date || '',
-          special_schedule_note: cached.special_schedule_note || '',
-          state: cached.state || 'Gujarat',
-          description: cached.description || ''
-        };
+        const storeObj = this.mapCloudSqlStore(s, cached);
         await db.collection(COLLECTION).doc(String(s.id)).set(storeObj, { merge: true });
         return storeObj;
       }
@@ -133,10 +145,17 @@ class StoreModel {
             ownerId
             name
             category
+            businessOfferingType
             address
+            state
             city
             pincode
             phone
+            whatsappNumber
+            standardOpenTime
+            standardCloseTime
+            specialScheduleDate
+            specialScheduleNote
             latitude
             longitude
             isLiveOpen
@@ -144,6 +163,7 @@ class StoreModel {
             reviewCount
             bannerUrl
             logoUrl
+            description
             createdAt
           }
         }
@@ -155,36 +175,7 @@ class StoreModel {
         const cachedDoc = await db.collection(COLLECTION).doc(String(s.id)).get();
         const cached = cachedDoc.exists ? cachedDoc.data() : {};
 
-        const storeObj = {
-          ...cached,
-          id: s.id,
-          owner_id: s.ownerId,
-          name: s.name,
-          store_name: s.name,
-          category: s.category,
-          address: s.address,
-          address_line: s.address,
-          city: s.city,
-          pincode: s.pincode,
-          phone: s.phone,
-          phone_contact: s.phone,
-          latitude: s.latitude,
-          longitude: s.longitude,
-          is_live_open: s.isLiveOpen,
-          rating: s.rating || cached.rating || 4.8,
-          review_count: s.reviewCount || cached.review_count || 12,
-          banner_url: s.bannerUrl || cached.banner_url,
-          logo_url: s.logoUrl || cached.logo_url,
-          created_at: s.createdAt,
-          business_offering_type: cached.business_offering_type || 'product_selling',
-          whatsapp_number: cached.whatsapp_number || s.phone,
-          standard_open_time: cached.standard_open_time || '08:30 AM',
-          standard_close_time: cached.standard_close_time || '10:00 PM',
-          special_schedule_date: cached.special_schedule_date || '',
-          special_schedule_note: cached.special_schedule_note || '',
-          state: cached.state || 'Gujarat',
-          description: cached.description || ''
-        };
+        const storeObj = this.mapCloudSqlStore(s, cached);
         await db.collection(COLLECTION).doc(String(s.id)).set(storeObj, { merge: true });
         return storeObj;
       }
@@ -272,15 +263,45 @@ class StoreModel {
       const dataPayload = {};
       if (updates.name || updates.store_name) dataPayload.name = updates.name || updates.store_name;
       if (updates.category) dataPayload.category = updates.category;
-      if (updates.address || updates.address_line) dataPayload.address = updates.address || updates.address_line;
-      if (updates.city) dataPayload.city = updates.city;
-      if (updates.pincode) dataPayload.pincode = updates.pincode;
-      if (updates.phone || updates.phone_contact) dataPayload.phone = updates.phone || updates.phone_contact;
+      if (updates.business_offering_type || updates.businessOfferingType) {
+        dataPayload.businessOfferingType = updates.business_offering_type || updates.businessOfferingType;
+      }
+      if (updates.address !== undefined || updates.address_line !== undefined) {
+        dataPayload.address = updates.address !== undefined ? updates.address : updates.address_line;
+      }
+      if (updates.state !== undefined) dataPayload.state = updates.state;
+      if (updates.city !== undefined) dataPayload.city = updates.city;
+      if (updates.pincode !== undefined) dataPayload.pincode = updates.pincode;
+      if (updates.phone !== undefined || updates.phone_contact !== undefined) {
+        dataPayload.phone = updates.phone !== undefined ? updates.phone : updates.phone_contact;
+      }
+      if (updates.whatsapp_number !== undefined || updates.whatsappNumber !== undefined) {
+        dataPayload.whatsappNumber = updates.whatsapp_number !== undefined ? updates.whatsapp_number : updates.whatsappNumber;
+      }
+      if (updates.standard_open_time !== undefined || updates.standardOpenTime !== undefined) {
+        dataPayload.standardOpenTime = updates.standard_open_time !== undefined ? updates.standard_open_time : updates.standardOpenTime;
+      }
+      if (updates.standard_close_time !== undefined || updates.standardCloseTime !== undefined) {
+        dataPayload.standardCloseTime = updates.standard_close_time !== undefined ? updates.standard_close_time : updates.standardCloseTime;
+      }
+      if (updates.special_schedule_date !== undefined || updates.specialScheduleDate !== undefined) {
+        dataPayload.specialScheduleDate = updates.special_schedule_date !== undefined ? updates.special_schedule_date : updates.specialScheduleDate;
+      }
+      if (updates.special_schedule_note !== undefined || updates.specialScheduleNote !== undefined) {
+        dataPayload.specialScheduleNote = updates.special_schedule_note !== undefined ? updates.special_schedule_note : updates.specialScheduleNote;
+      }
+      if (updates.description !== undefined) dataPayload.description = updates.description;
       if (updates.latitude !== undefined) dataPayload.latitude = parseFloat(updates.latitude);
       if (updates.longitude !== undefined) dataPayload.longitude = parseFloat(updates.longitude);
       if (updates.is_live_open !== undefined) dataPayload.isLiveOpen = Boolean(updates.is_live_open);
-      if (updates.banner_url || updates.bannerUrl) dataPayload.bannerUrl = updates.banner_url || updates.bannerUrl;
-      if (updates.logo_url || updates.logoUrl) dataPayload.logoUrl = updates.logo_url || updates.logoUrl;
+      if (updates.rating !== undefined) dataPayload.rating = parseFloat(updates.rating);
+      if (updates.review_count !== undefined) dataPayload.reviewCount = parseInt(updates.review_count, 10);
+      if (updates.banner_url !== undefined || updates.bannerUrl !== undefined) {
+        dataPayload.bannerUrl = updates.banner_url !== undefined ? updates.banner_url : updates.bannerUrl;
+      }
+      if (updates.logo_url !== undefined || updates.logoUrl !== undefined) {
+        dataPayload.logoUrl = updates.logo_url !== undefined ? updates.logo_url : updates.logoUrl;
+      }
 
       if (Object.keys(dataPayload).length > 0) {
         const mutation = `
@@ -331,10 +352,17 @@ class StoreModel {
             ownerId
             name
             category
+            businessOfferingType
             address
+            state
             city
             pincode
             phone
+            whatsappNumber
+            standardOpenTime
+            standardCloseTime
+            specialScheduleDate
+            specialScheduleNote
             latitude
             longitude
             isLiveOpen
@@ -342,6 +370,7 @@ class StoreModel {
             reviewCount
             bannerUrl
             logoUrl
+            description
             createdAt
           }
         }
@@ -349,25 +378,7 @@ class StoreModel {
       const res = await executeDataConnect(q);
       if (Array.isArray(res.data?.stores)) {
         let stores = res.data.stores.map(s => ({
-          id: s.id,
-          owner_id: s.ownerId,
-          name: s.name,
-          store_name: s.name,
-          category: s.category,
-          address: s.address,
-          address_line: s.address,
-          city: s.city,
-          pincode: s.pincode,
-          phone: s.phone,
-          phone_contact: s.phone,
-          latitude: s.latitude,
-          longitude: s.longitude,
-          is_live_open: s.isLiveOpen,
-          rating: s.rating || 4.8,
-          review_count: s.reviewCount || 12,
-          banner_url: s.bannerUrl,
-          logo_url: s.logoUrl,
-          created_at: s.createdAt,
+          ...this.mapCloudSqlStore(s),
           products: []
         }));
 

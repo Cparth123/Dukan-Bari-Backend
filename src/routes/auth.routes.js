@@ -7,6 +7,39 @@ const { generateToken, requireAuth } = require('../middleware/auth');
 const { verifyGoogleToken } = require('../services/googleAuth');
 const { deleteFromCloudinary } = require('../config/cloudinary');
 const { createAndSendOtp, verifyOtpCode, verifyVerificationToken } = require('../services/emailService');
+const { getIO } = require('../socket');
+
+function formatStorePayload(store) {
+  if (!store) return null;
+  return {
+    id: store.id,
+    owner_id: store.owner_id,
+    name: store.name,
+    store_name: store.name,
+    category: store.category || 'General Store',
+    business_offering_type: store.business_offering_type || 'product_selling',
+    address: store.address || '',
+    address_line: store.address || '',
+    state: store.state || 'Gujarat',
+    city: store.city || 'Surat',
+    pincode: store.pincode || '395004',
+    phone: store.phone || '',
+    whatsapp_number: store.whatsapp_number || store.phone || '',
+    standard_open_time: store.standard_open_time || '08:30 AM',
+    standard_close_time: store.standard_close_time || '10:00 PM',
+    special_schedule_date: store.special_schedule_date || '',
+    special_schedule_note: store.special_schedule_note || '',
+    latitude: store.latitude !== undefined && store.latitude !== null ? Number(store.latitude) : 21.1702,
+    longitude: store.longitude !== undefined && store.longitude !== null ? Number(store.longitude) : 72.8311,
+    is_live_open: store.is_live_open !== undefined ? Boolean(store.is_live_open) : true,
+    rating: store.rating || 4.8,
+    review_count: store.review_count || 0,
+    banner_url: store.banner_url || null,
+    logo_url: store.logo_url || null,
+    description: store.description || '',
+    created_at: store.created_at
+  };
+}
 
 // 1. Register User (Customer or Dukandar)
 router.post('/register', async (req, res) => {
@@ -86,7 +119,7 @@ router.post('/register', async (req, res) => {
           role: existing.role,
           avatar_url: existing.avatar_url
         },
-        store: store ? { id: store.id, name: store.name, is_live_open: store.is_live_open } : null
+        store: formatStorePayload(store)
       });
     }
 
@@ -133,7 +166,7 @@ router.post('/register', async (req, res) => {
         role: newUser.role,
         avatar_url: newUser.avatar_url
       },
-      store: store ? { id: store.id, name: store.name } : null
+      store: formatStorePayload(store)
     });
   } catch (err) {
     console.error('[Auth] Register error:', err.message);
@@ -218,7 +251,7 @@ router.post('/login', async (req, res) => {
         role: user.role,
         avatar_url: user.avatar_url
       },
-      store: store ? { id: store.id, name: store.name, is_live_open: store.is_live_open } : null
+      store: formatStorePayload(store)
     });
   } catch (err) {
     console.error('[Auth] Login error:', err.message);
@@ -347,7 +380,7 @@ router.post('/verify-otp', async (req, res) => {
           role: user.role,
           avatar_url: user.avatar_url
         },
-        store: store ? { id: store.id, name: store.name, is_live_open: store.is_live_open } : null
+        store: formatStorePayload(store)
       });
     }
 
@@ -459,7 +492,7 @@ router.post('/google', async (req, res) => {
         role: user.role,
         avatar_url: user.avatar_url
       },
-      store: store ? { id: store.id, name: store.name } : null
+      store: formatStorePayload(store)
     });
   } catch (err) {
     console.error('[Auth] Google OAuth error:', err.message);
@@ -493,7 +526,7 @@ router.get('/me', requireAuth, async (req, res) => {
         longitude: user.longitude,
         avatar_url: user.avatar_url
       },
-      store: store ? { id: store.id, name: store.name, is_live_open: store.is_live_open } : null
+      store: formatStorePayload(store)
     });
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });
@@ -552,6 +585,13 @@ router.put('/profile', requireAuth, async (req, res) => {
 
         if (Object.keys(storeUpdates).length > 0) {
           updatedStore = await Store.update(store.id, storeUpdates);
+          try {
+            const io = getIO();
+            const ev = { storeId: String(store.id), store_id: String(store.id), store: updatedStore };
+            io.emit('store_updated', ev);
+            io.to('radar').emit('store_updated', ev);
+            io.to(`store:${store.id}`).emit('store_updated', ev);
+          } catch {}
         } else {
           updatedStore = store;
         }
@@ -572,7 +612,7 @@ router.put('/profile', requireAuth, async (req, res) => {
         longitude: updatedUser.longitude,
         avatar_url: updatedUser.avatar_url
       },
-      store: updatedStore ? { id: updatedStore.id, name: updatedStore.name, is_live_open: updatedStore.is_live_open } : null
+      store: formatStorePayload(updatedStore)
     });
   } catch (err) {
     console.error('[Auth] Profile update error:', err.message);

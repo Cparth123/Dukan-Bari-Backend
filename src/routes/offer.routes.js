@@ -66,10 +66,15 @@ router.post('/', requireAuth, requireRole('dukandar', 'superadmin'), async (req,
       valid_until
     });
 
-    // Broadcast new offer to radar
+    // Broadcast new offer to all clients, radar, and store room
     try {
       const io = getIO();
+      const ev = { storeId: String(targetStoreId), store_id: String(targetStoreId), offer };
+      io.emit('new_flash_offer', offer);
+      io.emit('offer_created', ev);
       io.to('radar').emit('new_flash_offer', offer);
+      io.to('radar').emit('offer_created', ev);
+      io.to(`store:${targetStoreId}`).emit('offer_created', ev);
     } catch (e) {}
 
     return res.status(201).json({ success: true, offer });
@@ -96,6 +101,15 @@ router.put('/:id', requireAuth, requireRole('dukandar', 'superadmin'), async (re
       valid_until
     });
 
+    try {
+      const io = getIO();
+      const sid = String(updated?.store_id || existing.store_id || '');
+      const ev = { storeId: sid, store_id: sid, offer: updated };
+      io.emit('offer_updated', ev);
+      io.to('radar').emit('offer_updated', ev);
+      if (sid) io.to(`store:${sid}`).emit('offer_updated', ev);
+    } catch {}
+
     return res.json({ success: true, offer: updated });
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });
@@ -105,7 +119,18 @@ router.put('/:id', requireAuth, requireRole('dukandar', 'superadmin'), async (re
 // 5. Delete Offer
 router.delete('/:id', requireAuth, requireRole('dukandar', 'superadmin'), async (req, res) => {
   try {
+    const existing = await Offer.findById(req.params.id);
+    const sid = existing?.store_id ? String(existing.store_id) : '';
     await Offer.delete(req.params.id);
+
+    try {
+      const io = getIO();
+      const ev = { storeId: sid, store_id: sid, offerId: String(req.params.id), id: String(req.params.id) };
+      io.emit('offer_deleted', ev);
+      io.to('radar').emit('offer_deleted', ev);
+      if (sid) io.to(`store:${sid}`).emit('offer_deleted', ev);
+    } catch {}
+
     return res.json({ success: true, message: 'Offer deleted' });
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });
