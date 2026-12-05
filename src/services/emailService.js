@@ -26,31 +26,107 @@ function maskEmail(email) {
   return `${visible}${'*'.repeat(Math.max(2, name.length - 2))}@${domain}`;
 }
 
+function withTimeout(promise, ms, label) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms))
+  ]);
+}
+
+function getConfiguredEmailProvider() {
+  if (process.env.RESEND_API_KEY) return 'resend';
+  if (process.env.BREVO_API_KEY) return 'brevo';
+  const smtpUser = process.env.SMTP_USER || process.env.EMAIL_USER;
+  const smtpPass = process.env.SMTP_PASS || process.env.EMAIL_PASS;
+  if (smtpUser && smtpPass) return 'smtp';
+  return 'dev-fallback';
+}
+
+async function sendViaResend({ to, subject, text, html }) {
+  const from = process.env.RESEND_FROM || process.env.SMTP_FROM || 'LocalSetu Dukan Bari <onboarding@resend.dev>';
+  const res = await withTimeout(
+    fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ from, to: [to], subject, text, html })
+    }),
+    6000,
+    'Resend API'
+  );
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.message || `Resend failed with status ${res.status}`);
+  }
+  return { messageId: data.id || null };
+}
+
+async function sendViaBrevo({ to, subject, text, html }) {
+  const senderEmail = process.env.BREVO_SENDER_EMAIL || process.env.SMTP_USER || 'no-reply@dukanbari.com';
+  const senderName = process.env.BREVO_SENDER_NAME || 'LocalSetu Dukan Bari';
+  const res = await withTimeout(
+    fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        'api-key': process.env.BREVO_API_KEY,
+        'Content-Type': 'application/json',
+        Accept: 'application/json'
+      },
+      body: JSON.stringify({
+        sender: { name: senderName, email: senderEmail },
+        to: [{ email: to }],
+        subject,
+        textContent: text,
+        htmlContent: html
+      })
+    }),
+    6000,
+    'Brevo API'
+  );
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.message || `Brevo failed with status ${res.status}`);
+  }
+  return { messageId: data.messageId || null };
+}
+
 async function getTransporter() {
   if (cachedTransporter) {
     return { transporter: cachedTransporter, mode: cachedMode };
   }
 
-  const smtpUser = process.env.SMTP_USER || process.env.EMAIL_USER;
-  const smtpPass = process.env.SMTP_PASS || process.env.EMAIL_PASS;
-  const smtpHost = process.env.SMTP_HOST || (smtpUser && smtpUser.includes('@gmail.com') ? 'smtp.gmail.com' : '');
+  const smtpUser = (process.env.SMTP_USER || process.env.EMAIL_USER || '').trim();
+  const rawPass = (process.env.SMTP_PASS || process.env.EMAIL_PASS || '').trim();
+  const smtpHost = (process.env.SMTP_HOST || (smtpUser.includes('@gmail.com') ? 'smtp.gmail.com' : '')).trim();
   const smtpPort = Number(process.env.SMTP_PORT) || 587;
+  // Gmail App Passwords may be pasted with spaces ("abcd efgh ijkl mnop"); strip spaces for Gmail
+  const smtpPass = smtpHost === 'smtp.gmail.com' ? rawPass.replace(/\s+/g, '') : rawPass;
 
   if (smtpUser && smtpPass && smtpHost) {
     cachedTransporter = nodemailer.createTransport({
       host: smtpHost,
       port: smtpPort,
       secure: smtpPort === 465,
-      auth: { user: smtpUser, pass: smtpPass }
+      auth: { user: smtpUser, pass: smtpPass },
+      connectionTimeout: 4000,
+      greetingTimeout: 4000,
+      socketTimeout: 5000
     });
     cachedMode = 'smtp';
-    console.log(`[Email] Configured live SMTP transporter (${smtpHost} as ${smtpUser})`);
+    console.log(`[Email] Configured live SMTP transporter (${smtpHost}:${smtpPort} as ${smtpUser})`);
     return { transporter: cachedTransporter, mode: cachedMode };
   }
 
-  // Fallback to Ethereal test inbox when no SMTP env credentials are set
+  // On cloud hosts (e.g., Render free tier where outbound SMTP port 587 may be blocked), skip Ethereal to avoid 120s hangs
+  if (process.env.RENDER || process.env.NODE_ENV === 'production') {
+    return { transporter: null, mode: 'console' };
+  }
+
+  // Local dev fallback to Ethereal test inbox with strict 3.5s timeout
   try {
-    const testAccount = await nodemailer.createTestAccount();
+    const testAccount = await withTimeout(nodemailer.createTestAccount(), 3500, 'Ethereal createTestAccount');
     cachedTransporter = nodemailer.createTransport({
       host: 'smtp.ethereal.email',
       port: 587,
@@ -58,13 +134,16 @@ async function getTransporter() {
       auth: {
         user: testAccount.user,
         pass: testAccount.pass
-      }
+      },
+      connectionTimeout: 3000,
+      greetingTimeout: 3000,
+      socketTimeout: 4000
     });
     cachedMode = 'ethereal';
-    console.log(`[Email] Using Ethereal test SMTP inbox (${testAccount.user}). Set SMTP_USER & SMTP_PASS for real Gmail delivery.`);
+    console.log(`[Email] Using Ethereal test SMTP inbox (${testAccount.user}).`);
     return { transporter: cachedTransporter, mode: cachedMode };
   } catch (err) {
-    console.warn('[Email] Ethereal unavailable, using console-only OTP mode:', err.message);
+    console.warn('[Email] Ethereal unavailable, using fast console OTP fallback:', err.message);
     return { transporter: null, mode: 'console' };
   }
 }
@@ -130,6 +209,7 @@ async function createAndSendOtp({ email, purpose = 'login', fullName = '' }) {
   );
 
   const copy = getEmailCopy(cleanPurpose, otp);
+  const text = `${copy.heading}\n\nYour verification OTP is: ${otp}\n\nThis code expires in 10 minutes.`;
   const html = `
     <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 520px; margin: 0 auto; background: #f8fafc; padding: 24px; border-radius: 16px;">
       <div style="background: #2874f0; padding: 20px 24px; border-radius: 12px 12px 0 0; text-align: center; color: #ffffff;">
@@ -156,22 +236,36 @@ async function createAndSendOtp({ email, purpose = 'login', fullName = '' }) {
   let messageId = null;
 
   try {
-    const { transporter, mode } = await getTransporter();
-    deliveryMode = mode;
-    if (transporter) {
-      const fromAddr = process.env.SMTP_FROM || process.env.SMTP_USER || '"LocalSetu / Dukan Bari" <no-reply@dukanbari.com>';
-      const info = await transporter.sendMail({
-        from: fromAddr,
-        to: cleanEmail,
-        subject: copy.subject,
-        text: `${copy.heading}\n\nYour verification OTP is: ${otp}\n\nThis code expires in 10 minutes.`,
-        html
-      });
-      messageId = info.messageId;
-      if (mode === 'ethereal') {
-        previewUrl = nodemailer.getTestMessageUrl(info) || null;
+    if (process.env.RESEND_API_KEY) {
+      const res = await sendViaResend({ to: cleanEmail, subject: copy.subject, text, html });
+      deliveryMode = 'resend';
+      messageId = res.messageId;
+    } else if (process.env.BREVO_API_KEY) {
+      const res = await sendViaBrevo({ to: cleanEmail, subject: copy.subject, text, html });
+      deliveryMode = 'brevo';
+      messageId = res.messageId;
+    } else {
+      const { transporter, mode } = await getTransporter();
+      deliveryMode = mode;
+      if (transporter) {
+        const fromAddr = process.env.SMTP_FROM || process.env.SMTP_USER || '"LocalSetu / Dukan Bari" <no-reply@dukanbari.com>';
+        const info = await withTimeout(
+          transporter.sendMail({
+            from: fromAddr,
+            to: cleanEmail,
+            subject: copy.subject,
+            text,
+            html
+          }),
+          5000,
+          'SMTP sendMail'
+        );
+        messageId = info.messageId;
+        if (mode === 'ethereal') {
+          previewUrl = nodemailer.getTestMessageUrl(info) || null;
+        }
+        console.log(`[Email OTP] Sent ${cleanPurpose} OTP to ${cleanEmail} via ${mode}. Preview: ${previewUrl || 'delivered'}`);
       }
-      console.log(`[Email OTP] Sent ${cleanPurpose} OTP to ${cleanEmail} via ${mode}. Preview: ${previewUrl || 'delivered'}`);
     }
   } catch (err) {
     console.warn(`[Email OTP] Mail send notice (${cleanEmail}):`, err.message);
@@ -180,7 +274,7 @@ async function createAndSendOtp({ email, purpose = 'login', fullName = '' }) {
 
   console.log(`[OTP GENERATED] Email: ${cleanEmail} | Purpose: ${cleanPurpose} | OTP: ${otp}`);
 
-  const isLiveSmtp = deliveryMode === 'smtp';
+  const isLiveEmail = deliveryMode === 'smtp' || deliveryMode === 'resend' || deliveryMode === 'brevo';
   return {
     email: cleanEmail,
     maskedEmail: maskEmail(cleanEmail),
@@ -189,8 +283,8 @@ async function createAndSendOtp({ email, purpose = 'login', fullName = '' }) {
     challengeToken,
     deliveryMode,
     previewUrl,
-    // Expose devOtp only when real SMTP is not configured so testing is never blocked
-    ...(isLiveSmtp ? {} : { devOtp: otp }),
+    // Expose devOtp only when live email delivery is not configured/blocked so testing is never blocked
+    ...(isLiveEmail ? {} : { devOtp: otp }),
     messageId
   };
 }
@@ -286,6 +380,6 @@ module.exports = {
   createAndSendOtp,
   verifyOtpCode,
   verifyVerificationToken,
+  getConfiguredEmailProvider,
   maskEmail
 };
-
