@@ -63,6 +63,40 @@
       "password_hash": "$2a$10$SiI0csOMh0boZ0SQGOg2VOscsD16M1/nmZSZGKSNcMjYaCQUmsUh.",
       "created_at": "2026-11-30T10:18:19.651726Z",
       "updated_at": "2026-11-30T12:22:43.757Z"
+    },
+    "bdc9abec32ad48b0b13948dbe11f89b9": {
+      "id": "bdc9abec32ad48b0b13948dbe11f89b9",
+      "email": "ui_cust_1796473650199@example.com",
+      "phone": "9000050199",
+      "phone_number": "9000050199",
+      "full_name": "UI Cust",
+      "name": "UI Cust",
+      "role": "customer",
+      "address": "",
+      "latitude": null,
+      "longitude": null,
+      "avatar_url": null,
+      "password_hash": "$2a$10$bnwq3f3AITuGd/Uog9SsCekA5nb4.5ekylVFnXbvyV6YmnmtjE94q",
+      "is_active": true,
+      "created_at": "2026-12-05T12:27:32.981792Z",
+      "updated_at": "2026-12-05T12:27:39.071Z"
+    },
+    "1070ddcf1fa44c6cb788783cdddc9b5f": {
+      "id": "1070ddcf1fa44c6cb788783cdddc9b5f",
+      "email": "ui_shop_1796473650199@example.com",
+      "phone": "9100050199",
+      "phone_number": "9100050199",
+      "full_name": "UI Owner",
+      "name": "UI Owner",
+      "role": "dukandar",
+      "address": "",
+      "latitude": null,
+      "longitude": null,
+      "avatar_url": null,
+      "password_hash": "$2a$10$/P3QDVqqj0RkDys1faDRg.6xJ79CscT/3JrBoVqaJQa6bOFclzkF6",
+      "is_active": true,
+      "created_at": "2026-12-05T12:27:34.816Z",
+      "updated_at": "2026-12-05T12:27:34.816Z"
     }
   },
   "stores": {
@@ -94,7 +128,67 @@
       "special_schedule_note": "",
       "state": "Gujarat",
       "description": "",
-      "updated_at": "2026-11-30T12:22:43.966Z"
+      "updated_at": "2026-12-05T12:08:02.566Z"
+    },
+    "7b4dd1962e4f488abdda5ae7dc3ffcb2": {
+      "id": "7b4dd1962e4f488abdda5ae7dc3ffcb2",
+      "owner_id": "72b29f74f48f4978879ab336a462a8ff",
+      "name": "Delux pan",
+      "store_name": "Delux pan",
+      "category": "Dairy, Milk & Bakery",
+      "business_offering_type": "product_selling",
+      "address": "",
+      "address_line": "",
+      "state": "Gujarat",
+      "city": "Surat",
+      "pincode": "395004",
+      "phone": "9876554321",
+      "phone_contact": "9876554321",
+      "whatsapp_number": "9876554321",
+      "standard_open_time": "08:30 AM",
+      "standard_close_time": "10:00 PM",
+      "special_schedule_date": "",
+      "special_schedule_note": "",
+      "latitude": 21.1702,
+      "longitude": 72.8311,
+      "is_live_open": true,
+      "rating": 4.8,
+      "review_count": 0,
+      "banner_url": "https://res.cloudinary.com/dc8jqw25b/image/upload/v1796471384/dukan-bari/banners/rexxdl3laurz7zybavlp.jpg",
+      "logo_url": "https://res.cloudinary.com/dc8jqw25b/image/upload/v1796471402/dukan-bari/logos/dz2ochpiqnqdotxxpt3s.jpg",
+      "description": "",
+      "created_at": "2026-12-05T11:48:21.169807Z"
+    },
+    "03892f2a5de3448a8ed006ad09e90512": {
+      "id": "03892f2a5de3448a8ed006ad09e90512",
+      "owner_id": "1070ddcf1fa44c6cb788783cdddc9b5f",
+      "name": "UI Bakery",
+      "store_name": "UI Bakery",
+      "description": "",
+      "category": "Bakery",
+      "business_offering_type": "product_selling",
+      "address": "",
+      "address_line": "",
+      "state": "Gujarat",
+      "city": "Surat",
+      "pincode": "395004",
+      "latitude": 21.1702,
+      "longitude": 72.8311,
+      "phone": "9100050199",
+      "phone_contact": "9100050199",
+      "whatsapp_number": "9100050199",
+      "standard_open_time": "08:30 AM",
+      "standard_close_time": "10:00 PM",
+      "special_schedule_date": "",
+      "special_schedule_note": "",
+      "is_live_open": true,
+      "rating": 4.5,
+      "review_count": 0,
+      "banner_url": null,
+      "logo_url": null,
+      "is_verified": true,
+      "created_at": "2026-12-05T12:27:35.065Z",
+      "updated_at": "2026-12-05T12:27:35.065Z"
     }
   },
   "products": {
@@ -325,6 +419,56 @@
       "attempts": 0,
       "expires_at": 1796470513755,
       "created_at": "2026-12-05T11:25:13.755Z"
+    },
+    "signup_YXBpX2N1c3RfMTc5NjQ3MjQ3MDgzMUBleGFtcGxlLmNvbQ": {
+      "id": "signup_YXBpX2N1c3RfMTc5NjQ3MjQ3MDgzMUBleGFtcGxlLmNvbQ",
+      "email": "api_cust_1796472470831@example.com",
+      "purpose": "signup",
+      "otp_hmac": "6d5aee1368932869195e1a4462681d99c0b828eaa436f2c5e341128bc1da349f",
+      "verified": false,
+      "attempts": 0,
+      "expires_at": 1796473071707,
+      "created_at": "2026-12-05T12:07:51.710Z"
+    },
+    "signup_YXBpX3Nob3BfMTc5NjQ3MjQ3MDgzMUBleGFtcGxlLmNvbQ": {
+      "id": "signup_YXBpX3Nob3BfMTc5NjQ3MjQ3MDgzMUBleGFtcGxlLmNvbQ",
+      "email": "api_shop_1796472470831@example.com",
+      "purpose": "signup",
+      "otp_hmac": "1fc56c6c030f6eb195d1d879e53a05e2da35513050257e30368ab71c496dfdbf",
+      "verified": false,
+      "attempts": 0,
+      "expires_at": 1796473081899,
+      "created_at": "2026-12-05T12:08:01.899Z"
+    },
+    "login_YXBpX2N1c3RfMTc5NjQ3MjQ3MDgzMUBleGFtcGxlLmNvbQ": {
+      "id": "login_YXBpX2N1c3RfMTc5NjQ3MjQ3MDgzMUBleGFtcGxlLmNvbQ",
+      "email": "api_cust_1796472470831@example.com",
+      "purpose": "login",
+      "otp_hmac": "a785ac7304f61fdf1fe154a5569afda8e363eedf209334a11de789847304e667",
+      "verified": false,
+      "attempts": 1,
+      "expires_at": 1796473096871,
+      "created_at": "2026-12-05T12:08:16.871Z"
+    },
+    "forgot_password_YXBpX2N1c3RfMTc5NjQ3MjQ3MDgzMUBleGFtcGxlLmNvbQ": {
+      "id": "forgot_password_YXBpX2N1c3RfMTc5NjQ3MjQ3MDgzMUBleGFtcGxlLmNvbQ",
+      "email": "api_cust_1796472470831@example.com",
+      "purpose": "forgot_password",
+      "otp_hmac": "87b41e1581694d7fe9cb8b0fb7ab1f5df345641aef89665c0c15393e830e7db6",
+      "verified": false,
+      "attempts": 0,
+      "expires_at": 1796473100680,
+      "created_at": "2026-12-05T12:08:20.681Z"
+    },
+    "forgot_password_dWlfY3VzdF8xNzk2NDczNjUwMTk5QGV4YW1wbGUuY29t": {
+      "id": "forgot_password_dWlfY3VzdF8xNzk2NDczNjUwMTk5QGV4YW1wbGUuY29t",
+      "email": "ui_cust_1796473650199@example.com",
+      "purpose": "forgot_password",
+      "otp_hmac": "6c42cce9fcd3b42313cfc531af3fe313d90acf31693632296d6365888cdd7c8c",
+      "verified": false,
+      "attempts": 0,
+      "expires_at": 1796474255609,
+      "created_at": "2026-12-05T12:27:35.609Z"
     }
   },
   "offers": {},
@@ -374,6 +518,15 @@
       "price": 185,
       "status": "pending",
       "created_at": "2026-12-05T11:25:26.118Z"
+    },
+    "d2eabd76-3d41-4ad9-8361-75f93785d91e": {
+      "id": "d2eabd76-3d41-4ad9-8361-75f93785d91e",
+      "enquiry_id": "29a84f18648345239d15e4cafd10bc7e",
+      "store_id": "0a478697362b4fea8807b4169f0b9115",
+      "message": "Ready at counter!",
+      "price": 185,
+      "status": "pending",
+      "created_at": "2026-12-05T12:08:36.168Z"
     }
   },
   "conversations": {
@@ -411,6 +564,13 @@
       "updated_at": "2026-12-05T11:25:28.053Z",
       "unread_count_store": 0,
       "id": "9ccaa03d8a3e4c71bf97b8b523b8008f"
+    },
+    "e390beb4a0fd4170acc90afbb672287a": {
+      "last_message": "Hello test 1796472470831",
+      "last_message_at": "2026-12-05T12:08:38.442Z",
+      "updated_at": "2026-12-05T12:08:38.442Z",
+      "unread_count_store": 0,
+      "id": "e390beb4a0fd4170acc90afbb672287a"
     }
   },
   "messages": {},
