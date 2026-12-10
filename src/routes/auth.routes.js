@@ -6,7 +6,7 @@ const { db } = require('../config/firebase');
 const { generateToken, requireAuth } = require('../middleware/auth');
 const { verifyGoogleToken } = require('../services/googleAuth');
 const { deleteFromCloudinary } = require('../config/cloudinary');
-const { createAndSendOtp, verifyOtpCode, verifyVerificationToken } = require('../services/emailService');
+const { createAndSendOtp, verifyOtpCode, verifyVerificationToken, sendAdminPaymentNotificationEmail, sendPartnerPlanActivatedEmail } = require('../services/emailService');
 const { getIO } = require('../socket');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -100,32 +100,15 @@ async function getUserSubscription(user, store = null) {
   const effectiveTrialStart = saved?.trial_started_at || accountCreatedAt;
   const effectiveTrialEndMs = (Date.parse(effectiveTrialStart) || trialStartMs) + 7 * DAY_MS;
 
-  if (saved?.plan && saved.plan !== 'trial_7d' && saved.expires_at) {
-    const expMs = Date.parse(saved.expires_at) || 0;
-    const isPending = Boolean(saved.pending || saved.is_pending || saved.payment_status === 'pending');
-    if (isPending) {
-      return {
-        id: saved.id || String(user.id),
-        plan: saved.plan,
-        plan_name: saved.plan === 'yearly' ? 'Annual Partner Plan' : 'Monthly Partner Plan',
-        status: 'pending',
-        payment_status: 'pending',
-        pending: true,
-        done: false,
-        amount: saved.plan === 'yearly' ? 1188 : 99,
-        is_active: false,
-        is_trial: false,
-        days_remaining: Math.max(0, Math.ceil((effectiveTrialEndMs - nowMs) / DAY_MS)),
-        create_date: saved.create_date || saved.created_at || accountCreatedAt,
-        trial_started_at: effectiveTrialStart,
-        trial_ends_at: new Date(effectiveTrialEndMs).toISOString(),
-        activated_at: null,
-        expire_date: saved.expire_date || saved.expires_at,
-        expires_at: saved.expires_at,
-        transaction_ref: saved.transaction_ref || null
-      };
-    }
-    if (expMs > nowMs) {
+  if (saved?.plan && saved.plan !== 'trial_7d') {
+    const expMs = saved.expires_at ? (Date.parse(saved.expires_at) || 0) : 0;
+    const isPaymentSubmitted =
+      saved.payment_status === 'paid_pending_admin' ||
+      saved.status === 'pending_activation';
+    const isDoneActive =
+      (saved.done || saved.is_done || saved.payment_status === 'done') && expMs > nowMs;
+
+    if (isDoneActive) {
       const daysLeft = Math.max(1, Math.ceil((expMs - nowMs) / DAY_MS));
       return {
         id: saved.id || String(user.id),
@@ -145,7 +128,33 @@ async function getUserSubscription(user, store = null) {
         activated_at: saved.activated_at || saved.updated_at,
         expire_date: saved.expire_date || saved.expires_at,
         expires_at: saved.expires_at,
-        transaction_ref: saved.transaction_ref || null
+        transaction_ref: saved.transaction_ref || null,
+        activation_note: null
+      };
+    }
+
+    if (isPaymentSubmitted) {
+      const trialDaysLeftWhilePending = Math.max(0, Math.ceil((effectiveTrialEndMs - nowMs) / DAY_MS));
+      return {
+        id: saved.id || String(user.id),
+        plan: saved.plan,
+        plan_name: saved.plan === 'yearly' ? 'Annual Partner Plan' : 'Monthly Partner Plan',
+        status: 'pending_activation',
+        payment_status: 'paid_pending_admin',
+        pending: true,
+        done: false,
+        amount: saved.plan === 'yearly' ? 1188 : 99,
+        is_active: nowMs < effectiveTrialEndMs,
+        is_trial: nowMs < effectiveTrialEndMs,
+        days_remaining: trialDaysLeftWhilePending,
+        create_date: saved.create_date || saved.created_at || accountCreatedAt,
+        trial_started_at: effectiveTrialStart,
+        trial_ends_at: new Date(effectiveTrialEndMs).toISOString(),
+        activated_at: null,
+        expire_date: saved.expire_date || saved.expires_at || new Date(effectiveTrialEndMs).toISOString(),
+        expires_at: saved.expires_at || new Date(effectiveTrialEndMs).toISOString(),
+        transaction_ref: saved.transaction_ref || null,
+        activation_note: 'Payment received! Admin has been notified and will manually activate your plan within 24 hours.'
       };
     }
   }
@@ -829,7 +838,7 @@ router.get('/subscription', requireAuth, async (req, res) => {
 
 router.post('/subscription', requireAuth, async (req, res) => {
   try {
-    const { plan, transaction_ref, payment_method = 'gpay_upi', payment_status = 'done' } = req.body;
+    const { plan, transaction_ref, payment_method = 'gpay_upi', payment_status = 'paid_pending_admin' } = req.body;
     const cleanPlan = String(plan || '').toLowerCase().trim();
     if (!['monthly', 'yearly'].includes(cleanPlan)) {
       return res.status(400).json({ success: false, error: 'Invalid subscription plan. Choose monthly or yearly.' });
@@ -845,10 +854,12 @@ router.post('/subscription', requireAuth, async (req, res) => {
     const amount = cleanPlan === 'yearly' ? 1188 : 99;
     const durationDays = cleanPlan === 'yearly' ? 365 : 30;
     const nowIso = new Date().toISOString();
-    const isPending = String(payment_status).toLowerCase() === 'pending';
-    const isDone = !isPending;
-    const activatedAt = isDone ? nowIso : null;
-    const expiresAt = new Date(Date.now() + durationDays * DAY_MS).toISOString();
+    const rawPayStatus = String(payment_status).toLowerCase().trim();
+    // Partner payments stay pending_activation (isPending: true, isDone: false) until Admin manually activates
+    const isCheckoutOpenedOnly = rawPayStatus === 'pending';
+    const isSubmittedForApproval = !isCheckoutOpenedOnly;
+    const projectedExpiresAt = new Date(Date.now() + durationDays * DAY_MS).toISOString();
+    const cleanTxRef = transaction_ref ? String(transaction_ref).trim() : (isSubmittedForApproval ? `GPAY_${amount}_${Date.now()}` : null);
 
     const record = {
       user_id: String(user.id),
@@ -856,39 +867,216 @@ router.post('/subscription', requireAuth, async (req, res) => {
       create_date: existingSub?.create_date || user.created_at || nowIso,
       created_at: existingSub?.create_date || user.created_at || nowIso,
       trial_started_at: existingSub?.trial_started_at || user.created_at || nowIso,
-      trial_ends_at: existingSub?.trial_ends_at || expiresAt,
+      trial_ends_at: existingSub?.trial_ends_at || projectedExpiresAt,
       plan: cleanPlan,
       plan_name: cleanPlan === 'yearly' ? 'Annual Partner Plan' : 'Monthly Partner Plan',
-      status: isPending ? 'pending' : 'active',
-      payment_status: isPending ? 'pending' : 'done',
-      pending: isPending,
-      done: isDone,
-      is_pending: isPending,
-      is_done: isDone,
-      amount,
+      status: isSubmittedForApproval ? 'pending_activation' : 'pending',
+      payment_status: isSubmittedForApproval ? 'paid_pending_admin' : 'pending',
+      pending: true,
+      done: false,
+      is_pending: true,
+      is_done: false,
       payment_method,
       upi_vpa: GPAY_MERCHANT.vpa,
-      transaction_ref: transaction_ref ? String(transaction_ref).trim() : (isDone ? `GPAY_${Date.now()}` : null),
-      activated_at: activatedAt,
-      expire_date: expiresAt,
-      expires_at: expiresAt,
+      transaction_ref: cleanTxRef,
+      activated_at: null,
+      expire_date: projectedExpiresAt,
+      expires_at: projectedExpiresAt,
       updated_at: nowIso
     };
 
-    await Subscription.upsertByUser(record);
+    const savedRecord = await Subscription.upsertByUser(record);
     const subscription = await getUserSubscription(user, store);
 
-    console.log(`[Subscription] Partner ${user.id} ${isPending ? 'pending' : 'activated'} ${cleanPlan} plan (₹${amount})`);
+    let emailAlert = null;
+    if (isSubmittedForApproval) {
+      emailAlert = await sendAdminPaymentNotificationEmail({
+        partnerName: user.full_name,
+        partnerEmail: user.email,
+        partnerPhone: user.phone || store?.phone,
+        storeName: store?.name,
+        planId: cleanPlan,
+        planName: record.plan_name,
+        amount,
+        transactionRef: cleanTxRef,
+        subscriptionId: savedRecord?.id || user.id
+      }).catch((e) => ({ error: e.message }));
+
+      try {
+        const io = getIO();
+        io.emit('admin_payment_submitted', {
+          userId: String(user.id),
+          storeId: store?.id ? String(store.id) : null,
+          storeName: store?.name,
+          partnerName: user.full_name,
+          plan: cleanPlan,
+          amount,
+          transactionRef: cleanTxRef,
+          subscription
+        });
+      } catch {}
+    }
+
+    console.log(`[Subscription] Partner ${user.id} (${record.payment_status}) ${cleanPlan} plan (₹${amount})`);
     return res.json({
       success: true,
-      message: isPending
-        ? `${record.plan_name} (₹${amount}) payment marked pending verification.`
-        : `${record.plan_name} (₹${amount}) activated successfully!`,
+      message: isSubmittedForApproval
+        ? `Payment submitted for ${record.plan_name} (₹${amount})! Admin has been notified via email — your plan will be manually activated within 24 hours.`
+        : `${record.plan_name} (₹${amount}) payment pending.`,
+      subscription,
+      emailAlert
+    });
+  } catch (err) {
+    console.error('[Subscription] Submission error:', err.message);
+    return res.status(500).json({ success: false, error: 'Failed to submit subscription: ' + err.message });
+  }
+});
+
+// Admin Middleware: Accepts Superadmin JWT or Web Superadmin Portal token (admin_token_<base64>)
+function requireAdminAccess(req, res, next) {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!token) {
+    return res.status(401).json({ success: false, error: 'Admin authorization token required' });
+  }
+
+  // 1. Check Web Portal admin token
+  if (token.startsWith('admin_token_')) {
+    try {
+      const b64 = token.slice('admin_token_'.length);
+      const decoded = Buffer.from(b64, 'base64').toString('utf8');
+      const expectedEmail = (process.env.ADMIN_EMAIL || process.env.SUPERADMIN_EMAIL || 'parthchauhan417418@gmail.com').trim().toLowerCase();
+      if (decoded.toLowerCase().startsWith(expectedEmail + ':')) {
+        req.user = { id: 'superadmin_root', email: expectedEmail, role: 'superadmin' };
+        return next();
+      }
+    } catch {}
+  }
+
+  // 2. Fallback to standard JWT with superadmin role
+  return requireAuth(req, res, () => {
+    if (req.user?.role !== 'superadmin') {
+      return res.status(403).json({ success: false, error: 'Superadmin privileges required' });
+    }
+    return next();
+  });
+}
+
+// Admin: List All Partner Subscriptions & Payment Approvals
+router.get('/admin/subscriptions', requireAdminAccess, async (req, res) => {
+  try {
+    const subs = await Subscription.listAll();
+    const hydrated = await Promise.all(
+      subs.map(async (s) => {
+        const uid = String(s.user_id || s.id);
+        const user = await User.findById(uid).catch(() => null);
+        const store = await Store.findByOwnerId(uid).catch(() => null);
+        const summary = user ? await getUserSubscription(user, store).catch(() => null) : null;
+        return {
+          ...s,
+          ...(summary || {}),
+          user_id: uid,
+          store_id: store?.id || s.store_id || null,
+          partner_name: user?.full_name || 'Partner',
+          partner_email: user?.email || '',
+          partner_phone: user?.phone || store?.phone || '',
+          store_name: store?.name || `${user?.full_name || 'Partner'} Store`,
+          store_category: store?.category || 'General'
+        };
+      })
+    );
+
+    // Put pending manual approvals first, then newest updated
+    hydrated.sort((a, b) => {
+      const aPend = a.payment_status === 'paid_pending_admin' ? 0 : 1;
+      const bPend = b.payment_status === 'paid_pending_admin' ? 0 : 1;
+      if (aPend !== bPend) return aPend - bPend;
+      return (Date.parse(b.updated_at || b.create_date || 0) || 0) - (Date.parse(a.updated_at || a.create_date || 0) || 0);
+    });
+
+    return res.json({ success: true, count: hydrated.length, subscriptions: hydrated });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// Admin: Manually Activate a Partner's Paid Subscription Plan (Monthly ₹99 / Yearly ₹1,188)
+router.post('/admin/subscriptions/:userId/activate', requireAdminAccess, async (req, res) => {
+  try {
+    const targetUserId = String(req.params.userId);
+    const { plan, transaction_ref } = req.body || {};
+
+    const user = await User.findById(targetUserId);
+    if (!user) {
+      return res.status(404).json({ success: false, error: 'Partner user not found' });
+    }
+    const store = await Store.findByOwnerId(targetUserId).catch(() => null);
+    const existingSub = await Subscription.findByUserId(targetUserId).catch(() => null);
+
+    const resolvedPlan = ['monthly', 'yearly'].includes(String(plan || existingSub?.plan || '').toLowerCase())
+      ? String(plan || existingSub?.plan).toLowerCase()
+      : 'monthly';
+    const amount = resolvedPlan === 'yearly' ? 1188 : 99;
+    const durationDays = resolvedPlan === 'yearly' ? 365 : 30;
+    const nowIso = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + durationDays * DAY_MS).toISOString();
+    const planName = resolvedPlan === 'yearly' ? 'Annual Partner Plan' : 'Monthly Partner Plan';
+
+    await Subscription.upsertByUser({
+      id: existingSub?.id || targetUserId,
+      user_id: targetUserId,
+      store_id: store?.id ? String(store.id) : existingSub?.store_id || null,
+      create_date: existingSub?.create_date || user.created_at || nowIso,
+      created_at: existingSub?.created_at || user.created_at || nowIso,
+      trial_started_at: existingSub?.trial_started_at || user.created_at || nowIso,
+      trial_ends_at: existingSub?.trial_ends_at || expiresAt,
+      plan: resolvedPlan,
+      plan_name: planName,
+      amount: amount,
+      status: 'active',
+      payment_status: 'done',
+      pending: false,
+      done: true,
+      is_pending: false,
+      is_done: true,
+      payment_method: existingSub?.payment_method || 'gpay_upi',
+      upi_vpa: GPAY_MERCHANT.vpa,
+      transaction_ref: transaction_ref || existingSub?.transaction_ref || `ADMIN_APPROVED_${Date.now()}`,
+      activated_at: nowIso,
+      expire_date: expiresAt,
+      expires_at: expiresAt,
+      updated_at: nowIso
+    });
+
+    const subscription = await getUserSubscription(user, store);
+
+    // Email partner & broadcast live Socket activation to Partner app
+    sendPartnerPlanActivatedEmail({
+      to: user.email,
+      partnerName: user.full_name,
+      storeName: store?.name,
+      planName,
+      amount,
+      expiresAt
+    }).catch(() => {});
+
+    try {
+      const io = getIO();
+      const ev = { userId: targetUserId, storeId: store?.id ? String(store.id) : null, subscription };
+      io.to(`user:${targetUserId}`).emit('subscription_activated', ev);
+      if (store?.id) io.to(`store:${store.id}`).emit('subscription_activated', ev);
+      io.emit('subscription_updated', ev);
+    } catch {}
+
+    console.log(`[Admin] Manually activated ${planName} (₹${amount}) for Partner ${targetUserId}`);
+    return res.json({
+      success: true,
+      message: `${planName} (₹${amount}) manually activated for ${store?.name || user.full_name}!`,
       subscription
     });
   } catch (err) {
-    console.error('[Subscription] Activation error:', err.message);
-    return res.status(500).json({ success: false, error: 'Failed to update subscription: ' + err.message });
+    console.error('[Admin] Manual activation error:', err.message);
+    return res.status(500).json({ success: false, error: 'Failed to activate subscription: ' + err.message });
   }
 });
 

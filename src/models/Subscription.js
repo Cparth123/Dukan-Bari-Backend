@@ -253,6 +253,64 @@ class SubscriptionModel {
     return sub;
   }
 
+  static async listAll({ limit = 200 } = {}) {
+    const byUser = new Map();
+
+    // 1. Firebase Data Connect (Cloud SQL PostgreSQL)
+    try {
+      const q = `
+        query ListAllSubscriptions {
+          partnerSubscriptions(limit: ${limit}) {
+            id
+            userId
+            storeId
+            plan
+            planName
+            amount
+            paymentStatus
+            status
+            isPending
+            isDone
+            paymentMethod
+            transactionRef
+            trialStartedAt
+            trialEndsAt
+            activatedAt
+            expiresAt
+            createdAt
+            updatedAt
+          }
+        }
+      `;
+      const res = await executeDataConnect(q);
+      if (Array.isArray(res.data?.partnerSubscriptions)) {
+        for (const s of res.data.partnerSubscriptions) {
+          const cachedDoc = await db.collection(COLLECTION).doc(String(s.userId)).get();
+          const cached = cachedDoc.exists ? cachedDoc.data() : {};
+          byUser.set(String(s.userId), this.mapCloudSqlSub(s, cached));
+        }
+      }
+    } catch (err) {
+      console.warn('[Subscription] DataConnect listAll notice:', err.message);
+    }
+
+    // 2. Merge Firestore / Persistent Disk docs
+    try {
+      const snap = await db.collection(COLLECTION).limit(limit).get();
+      for (const doc of snap.docs) {
+        const d = doc.data();
+        const uid = String(d.user_id || doc.id);
+        if (!byUser.has(uid)) {
+          byUser.set(uid, d);
+        } else {
+          byUser.set(uid, { ...d, ...byUser.get(uid) });
+        }
+      }
+    } catch {}
+
+    return Array.from(byUser.values());
+  }
+
   static async deleteByUserId(userId) {
     if (!userId) return false;
     const formattedUserId = toUUID(userId);

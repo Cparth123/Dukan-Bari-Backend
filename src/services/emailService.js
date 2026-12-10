@@ -172,6 +172,45 @@ function getEmailCopy(purpose, otp) {
   }
 }
 
+async function dispatchEmail({ to, subject, text, html, logLabel = 'Email' }) {
+  let deliveryMode = 'console';
+  let previewUrl = null;
+  let messageId = null;
+
+  try {
+    if (process.env.RESEND_API_KEY) {
+      const res = await sendViaResend({ to, subject, text, html });
+      deliveryMode = 'resend';
+      messageId = res.messageId;
+    } else if (process.env.BREVO_API_KEY) {
+      const res = await sendViaBrevo({ to, subject, text, html });
+      deliveryMode = 'brevo';
+      messageId = res.messageId;
+    } else {
+      const { transporter, mode } = await getTransporter();
+      deliveryMode = mode;
+      if (transporter) {
+        const fromAddr = process.env.SMTP_FROM || process.env.SMTP_USER || '"LocalSetu / Dukan Bari" <no-reply@dukanbari.com>';
+        const info = await withTimeout(
+          transporter.sendMail({ from: fromAddr, to, subject, text, html }),
+          5000,
+          'SMTP sendMail'
+        );
+        messageId = info.messageId;
+        if (mode === 'ethereal') {
+          previewUrl = nodemailer.getTestMessageUrl(info) || null;
+        }
+        console.log(`[${logLabel}] Sent to ${to} via ${mode}. Preview: ${previewUrl || 'delivered'}`);
+      }
+    }
+  } catch (err) {
+    console.warn(`[${logLabel}] Mail send notice (${to}):`, err.message);
+    deliveryMode = 'console';
+  }
+
+  return { deliveryMode, previewUrl, messageId };
+}
+
 async function createAndSendOtp({ email, purpose = 'login', fullName = '' }) {
   const cleanEmail = String(email).toLowerCase().trim();
   const cleanPurpose = ['login', 'signup', 'forgot_password'].includes(purpose) ? purpose : 'login';
@@ -231,46 +270,16 @@ async function createAndSendOtp({ email, purpose = 'login', fullName = '' }) {
     </div>
   `;
 
-  let deliveryMode = 'console';
-  let previewUrl = null;
-  let messageId = null;
-
-  try {
-    if (process.env.RESEND_API_KEY) {
-      const res = await sendViaResend({ to: cleanEmail, subject: copy.subject, text, html });
-      deliveryMode = 'resend';
-      messageId = res.messageId;
-    } else if (process.env.BREVO_API_KEY) {
-      const res = await sendViaBrevo({ to: cleanEmail, subject: copy.subject, text, html });
-      deliveryMode = 'brevo';
-      messageId = res.messageId;
-    } else {
-      const { transporter, mode } = await getTransporter();
-      deliveryMode = mode;
-      if (transporter) {
-        const fromAddr = process.env.SMTP_FROM || process.env.SMTP_USER || '"LocalSetu / Dukan Bari" <no-reply@dukanbari.com>';
-        const info = await withTimeout(
-          transporter.sendMail({
-            from: fromAddr,
-            to: cleanEmail,
-            subject: copy.subject,
-            text,
-            html
-          }),
-          5000,
-          'SMTP sendMail'
-        );
-        messageId = info.messageId;
-        if (mode === 'ethereal') {
-          previewUrl = nodemailer.getTestMessageUrl(info) || null;
-        }
-        console.log(`[Email OTP] Sent ${cleanPurpose} OTP to ${cleanEmail} via ${mode}. Preview: ${previewUrl || 'delivered'}`);
-      }
-    }
-  } catch (err) {
-    console.warn(`[Email OTP] Mail send notice (${cleanEmail}):`, err.message);
-    deliveryMode = 'console';
-  }
+  const dispatchResult = await dispatchEmail({
+    to: cleanEmail,
+    subject: copy.subject,
+    text,
+    html,
+    logLabel: 'Email OTP'
+  });
+  const deliveryMode = dispatchResult.deliveryMode;
+  const previewUrl = dispatchResult.previewUrl;
+  const messageId = dispatchResult.messageId;
 
   console.log(`[OTP GENERATED] Email: ${cleanEmail} | Purpose: ${cleanPurpose} | OTP: ${otp}`);
 
@@ -376,10 +385,96 @@ function verifyVerificationToken(token, expectedEmail, expectedPurpose) {
   }
 }
 
+async function sendAdminPaymentNotificationEmail({
+  partnerName,
+  partnerEmail,
+  partnerPhone,
+  storeName,
+  planId,
+  planName,
+  amount,
+  transactionRef,
+  subscriptionId
+}) {
+  const adminEmail = (
+    process.env.ADMIN_EMAIL ||
+    process.env.SUPERADMIN_EMAIL ||
+    'parthchauhan417418@gmail.com'
+  ).trim();
+  const planCycle = planId === 'yearly' ? 'Annual (Yearly)' : 'Monthly';
+  const subject = `Payment Submitted: ${storeName || partnerName || 'Partner'} paid ₹${amount} (${planCycle}) — Activate Plan`;
+  const text = [
+    `New LocalSetu Partner Subscription Payment Submitted`,
+    ``,
+    `Store: ${storeName || 'N/A'}`,
+    `Owner / Customer: ${partnerName || 'N/A'}`,
+    `Email: ${partnerEmail || 'N/A'}`,
+    `Phone: ${partnerPhone || 'N/A'}`,
+    `Plan: ${planName} (${planCycle})`,
+    `Amount Paid: ₹${amount}`,
+    `Transaction / UTR Ref: ${transactionRef || 'N/A'}`,
+    `Subscription ID: ${subscriptionId || 'N/A'}`,
+    ``,
+    `Status: Payment Submitted — Awaiting Manual Admin Activation (within 24 hrs promised to partner).`,
+    `Open the Superadmin Portal (/admin) to manually activate this partner's plan.`
+  ].join('\n');
+
+  const html = `
+    <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 560px; margin: 0 auto; background: #f8fafc; padding: 24px; border-radius: 16px;">
+      <div style="background: #2874f0; padding: 20px 24px; border-radius: 12px 12px 0 0; color: #ffffff;">
+        <h2 style="margin: 0; font-size: 20px;">💳 LocalSetu Partner Payment Received</h2>
+        <p style="margin: 4px 0 0; font-size: 13px; opacity: 0.9;">Manual Activation Requested in Superadmin Portal</p>
+      </div>
+      <div style="background: #ffffff; padding: 24px; border-radius: 0 0 12px 12px; border: 1px solid #e2e8f0; border-top: none;">
+        <p style="margin: 0 0 14px; font-size: 14px; color: #0f172a;">
+          A partner has completed a <strong>Google Pay UPI</strong> subscription payment and is awaiting manual plan activation:
+        </p>
+        <table style="width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 18px;">
+          <tr><td style="padding: 8px; border-bottom: 1px solid #f1f5f9; color: #64748b;">Store Name</td><td style="padding: 8px; border-bottom: 1px solid #f1f5f9; font-weight: 700; color: #0f172a;">${storeName || 'N/A'}</td></tr>
+          <tr><td style="padding: 8px; border-bottom: 1px solid #f1f5f9; color: #64748b;">Partner / Customer</td><td style="padding: 8px; border-bottom: 1px solid #f1f5f9; font-weight: 700; color: #0f172a;">${partnerName || 'N/A'}</td></tr>
+          <tr><td style="padding: 8px; border-bottom: 1px solid #f1f5f9; color: #64748b;">Email & Phone</td><td style="padding: 8px; border-bottom: 1px solid #f1f5f9; color: #0f172a;">${partnerEmail || 'N/A'} • ${partnerPhone || 'N/A'}</td></tr>
+          <tr><td style="padding: 8px; border-bottom: 1px solid #f1f5f9; color: #64748b;">Plan Selected</td><td style="padding: 8px; border-bottom: 1px solid #f1f5f9; font-weight: 800; color: #2874f0;">${planName} (${planCycle})</td></tr>
+          <tr><td style="padding: 8px; border-bottom: 1px solid #f1f5f9; color: #64748b;">Amount Paid</td><td style="padding: 8px; border-bottom: 1px solid #f1f5f9; font-weight: 900; color: #16a34a;">₹${amount}</td></tr>
+          <tr><td style="padding: 8px; border-bottom: 1px solid #f1f5f9; color: #64748b;">UTR / Tx Ref</td><td style="padding: 8px; border-bottom: 1px solid #f1f5f9; font-family: monospace; color: #0f172a;">${transactionRef || 'N/A'}</td></tr>
+        </table>
+        <div style="background: #fffbeb; border: 1px solid #fde68a; border-radius: 10px; padding: 12px; font-size: 12.5px; color: #92400e;">
+          ⏳ Partner app displays: <strong>"Within 24 hours your plan will be active."</strong> Open Superadmin <code>/admin</code> and click <strong>Activate Plan</strong> to enable it immediately.
+        </div>
+      </div>
+    </div>
+  `;
+
+  const res = await dispatchEmail({ to: adminEmail, subject, text, html, logLabel: 'Admin Payment Alert' });
+  console.log(`[Admin Email Alert] Payment ₹${amount} (${planCycle}) by ${partnerEmail || storeName} -> sent to ${adminEmail} (${res.deliveryMode})`);
+  return { adminEmail, ...res };
+}
+
+async function sendPartnerPlanActivatedEmail({ to, partnerName, storeName, planName, amount, expiresAt }) {
+  if (!to || !String(to).includes('@')) return { skipped: true };
+  const expiryStr = expiresAt ? new Date(expiresAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '';
+  const subject = `Plan Activated: ${planName} (₹${amount}) — LocalSetu Partner`;
+  const text = `Hi ${partnerName || 'Partner'},\n\nYour ${planName} (₹${amount}) for ${storeName || 'your store'} has been manually verified and activated by Admin.\nValid until: ${expiryStr}.\n\nThank you for partnering with LocalSetu!`;
+  const html = `
+    <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 520px; margin: 0 auto; background: #f8fafc; padding: 24px; border-radius: 16px;">
+      <div style="background: #16a34a; padding: 20px 24px; border-radius: 12px 12px 0 0; color: #ffffff;">
+        <h2 style="margin: 0; font-size: 20px;">✅ Subscription Plan Activated</h2>
+      </div>
+      <div style="background: #ffffff; padding: 24px; border-radius: 0 0 12px 12px; border: 1px solid #e2e8f0;">
+        <p style="font-size: 14px; color: #0f172a;">Hi <strong>${partnerName || 'Partner'}</strong>,</p>
+        <p style="font-size: 14px; color: #334155;">Your <strong>${planName} (₹${amount})</strong> for <strong>${storeName || 'your store'}</strong> is now <strong>ACTIVE</strong>!</p>
+        <p style="font-size: 13px; color: #475569;">Valid until: <strong>${expiryStr}</strong></p>
+      </div>
+    </div>
+  `;
+  return dispatchEmail({ to: String(to).toLowerCase().trim(), subject, text, html, logLabel: 'Partner Activation Email' });
+}
+
 module.exports = {
   createAndSendOtp,
   verifyOtpCode,
   verifyVerificationToken,
   getConfiguredEmailProvider,
-  maskEmail
+  maskEmail,
+  sendAdminPaymentNotificationEmail,
+  sendPartnerPlanActivatedEmail
 };
