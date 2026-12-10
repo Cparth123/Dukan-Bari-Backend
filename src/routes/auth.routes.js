@@ -1,13 +1,138 @@
 const express = require('express');
 const router = express.Router();
 const bcrypt = require('bcryptjs');
-const { User, Store, Product, Offer, Conversation, Message, Review } = require('../models');
+const { User, Store, Product, Offer, Conversation, Message, Review, Enquiry } = require('../models');
 const { db } = require('../config/firebase');
 const { generateToken, requireAuth } = require('../middleware/auth');
 const { verifyGoogleToken } = require('../services/googleAuth');
 const { deleteFromCloudinary } = require('../config/cloudinary');
 const { createAndSendOtp, verifyOtpCode, verifyVerificationToken } = require('../services/emailService');
 const { getIO } = require('../socket');
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+const GPAY_MERCHANT = {
+  vpa: 'parthchauhan417418@okaxis',
+  name: 'parth Chauhan',
+  aid: 'uGICAgIDf9PeHJw'
+};
+
+const PARTNER_PLANS = [
+  {
+    id: 'trial_7d',
+    name: '7-Day Free Trial',
+    price: 0,
+    duration_days: 7,
+    badge: 'AUTO STARTED ON SIGNUP',
+    features: [
+      'Full 5 km Hyperlocal Store Visibility',
+      'Unlimited Product Catalogue & Pricing',
+      'Direct Real-Time Customer Chat & Quotes',
+      'Flash Deals & Offers Broadcasts'
+    ]
+  },
+  {
+    id: 'monthly',
+    name: 'Monthly Partner Plan',
+    price: 99,
+    duration_days: 30,
+    badge: 'STARTER MONTHLY',
+    features: [
+      'Unlimited Storefront & Live Status Toggle',
+      'Priority 5 km Radar Discovery Pinpoint',
+      'Unlimited Products, Images & Flash Deals',
+      'Real-time Customer Socket Chat & Counter Quotes',
+      '0% Commission on Counter & Pickup Sales'
+    ]
+  },
+  {
+    id: 'yearly',
+    name: 'Annual Partner Plan',
+    price: 1188,
+    duration_days: 365,
+    badge: 'BEST VALUE • 12 MONTHS',
+    features: [
+      'Full 365 Days Uninterrupted Merchant Studio',
+      'Everything in Monthly Plan Included',
+      'Verified Top Partner Badge on Customer Radar',
+      'Instant Flash Deal Push Alerts to Nearby Shoppers',
+      'Priority WhatsApp & Support Desk'
+    ]
+  }
+];
+
+async function getUserSubscription(user, store = null) {
+  if (!user || user.role !== 'dukandar') return null;
+
+  const accountCreatedAt = user.created_at || store?.created_at || new Date().toISOString();
+  const trialStartMs = Date.parse(accountCreatedAt) || Date.now();
+  const trialEndsAt = new Date(trialStartMs + 7 * DAY_MS).toISOString();
+
+  let saved = null;
+  try {
+    const doc = await db.collection('subscriptions').doc(String(user.id)).get();
+    saved = doc.exists ? doc.data() : null;
+  } catch {}
+
+  if (!saved) {
+    saved = {
+      user_id: String(user.id),
+      store_id: store?.id ? String(store.id) : null,
+      trial_started_at: new Date(trialStartMs).toISOString(),
+      trial_ends_at: trialEndsAt,
+      plan: 'trial_7d',
+      status: 'trial',
+      amount: 0,
+      created_at: accountCreatedAt,
+      updated_at: new Date().toISOString()
+    };
+    try {
+      await db.collection('subscriptions').doc(String(user.id)).set(saved, { merge: true });
+    } catch {}
+  }
+
+  const nowMs = Date.now();
+  const effectiveTrialStart = saved.trial_started_at || accountCreatedAt;
+  const effectiveTrialEndMs = (Date.parse(effectiveTrialStart) || trialStartMs) + 7 * DAY_MS;
+
+  if (saved.plan && saved.plan !== 'trial_7d' && saved.expires_at) {
+    const expMs = Date.parse(saved.expires_at) || 0;
+    if (expMs > nowMs) {
+      const daysLeft = Math.max(1, Math.ceil((expMs - nowMs) / DAY_MS));
+      return {
+        plan: saved.plan,
+        plan_name: saved.plan === 'yearly' ? 'Annual Partner Plan' : 'Monthly Partner Plan',
+        status: 'active',
+        amount: saved.plan === 'yearly' ? 1188 : 99,
+        is_active: true,
+        is_trial: false,
+        days_remaining: daysLeft,
+        trial_started_at: effectiveTrialStart,
+        trial_ends_at: new Date(effectiveTrialEndMs).toISOString(),
+        activated_at: saved.activated_at || saved.updated_at,
+        expires_at: saved.expires_at,
+        transaction_ref: saved.transaction_ref || null
+      };
+    }
+  }
+
+  const trialDaysLeft = Math.max(0, Math.ceil((effectiveTrialEndMs - nowMs) / DAY_MS));
+  const isTrialActive = nowMs < effectiveTrialEndMs;
+  return {
+    plan: isTrialActive ? 'trial_7d' : 'expired',
+    plan_name: isTrialActive ? '7-Day Free Trial' : 'Trial Expired',
+    status: isTrialActive ? 'trial' : 'expired',
+    amount: 0,
+    is_active: isTrialActive,
+    is_trial: true,
+    days_remaining: trialDaysLeft,
+    trial_started_at: effectiveTrialStart,
+    trial_ends_at: new Date(effectiveTrialEndMs).toISOString(),
+    activated_at: effectiveTrialStart,
+    expires_at: new Date(effectiveTrialEndMs).toISOString(),
+    transaction_ref: null
+  };
+}
 
 function formatStorePayload(store) {
   if (!store) return null;
@@ -153,6 +278,7 @@ router.post('/register', async (req, res) => {
     }
 
     const token = generateToken(newUser);
+    const subscription = await getUserSubscription(newUser, store);
 
     return res.status(201).json({
       success: true,
@@ -164,9 +290,11 @@ router.post('/register', async (req, res) => {
         phone: newUser.phone,
         full_name: newUser.full_name,
         role: newUser.role,
-        avatar_url: newUser.avatar_url
+        avatar_url: newUser.avatar_url,
+        created_at: newUser.created_at
       },
-      store: formatStorePayload(store)
+      store: formatStorePayload(store),
+      subscription
     });
   } catch (err) {
     console.error('[Auth] Register error:', err.message);
@@ -239,6 +367,8 @@ router.post('/login', async (req, res) => {
       }
     }
 
+    const subscription = await getUserSubscription(user, store);
+
     return res.json({
       success: true,
       message: 'Logged in successfully',
@@ -249,9 +379,11 @@ router.post('/login', async (req, res) => {
         phone: user.phone,
         full_name: user.full_name,
         role: user.role,
-        avatar_url: user.avatar_url
+        avatar_url: user.avatar_url,
+        created_at: user.created_at
       },
-      store: formatStorePayload(store)
+      store: formatStorePayload(store),
+      subscription
     });
   } catch (err) {
     console.error('[Auth] Login error:', err.message);
@@ -512,6 +644,7 @@ router.get('/me', requireAuth, async (req, res) => {
     if (user.role === 'dukandar') {
       store = await Store.findByOwnerId(user.id);
     }
+    const subscription = await getUserSubscription(user, store);
 
     return res.json({
       success: true,
@@ -524,9 +657,11 @@ router.get('/me', requireAuth, async (req, res) => {
         address: user.address || '',
         latitude: user.latitude,
         longitude: user.longitude,
-        avatar_url: user.avatar_url
+        avatar_url: user.avatar_url,
+        created_at: user.created_at
       },
-      store: formatStorePayload(store)
+      store: formatStorePayload(store),
+      subscription
     });
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });
@@ -620,121 +755,270 @@ router.put('/profile', requireAuth, async (req, res) => {
   }
 });
 
-// 6. Delete Account Permanently & Cascade All Data
+// 5B. Partner Subscription Status & Upgrade (7-Day Trial + ₹99 Monthly + ₹1,188 Yearly)
+router.get('/subscription', requireAuth, async (req, res) => {
+  try {
+    const user = await User.findById(req.user.id);
+    if (!user) {
+      return res.status(404).json({ success: false, error: 'User not found' });
+    }
+    const store = user.role === 'dukandar' ? await Store.findByOwnerId(user.id) : null;
+    const subscription = await getUserSubscription(user, store);
+    return res.json({
+      success: true,
+      subscription,
+      plans: PARTNER_PLANS,
+      merchant: GPAY_MERCHANT
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/subscription', requireAuth, async (req, res) => {
+  try {
+    const { plan, transaction_ref, payment_method = 'gpay_upi' } = req.body;
+    const cleanPlan = String(plan || '').toLowerCase().trim();
+    if (!['monthly', 'yearly'].includes(cleanPlan)) {
+      return res.status(400).json({ success: false, error: 'Invalid subscription plan. Choose monthly or yearly.' });
+    }
+
+    const user = await User.findById(req.user.id);
+    if (!user) {
+      return res.status(404).json({ success: false, error: 'User not found' });
+    }
+    const store = user.role === 'dukandar' ? await Store.findByOwnerId(user.id) : null;
+    const existingSub = await getUserSubscription(user, store);
+
+    const amount = cleanPlan === 'yearly' ? 1188 : 99;
+    const durationDays = cleanPlan === 'yearly' ? 365 : 30;
+    const activatedAt = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + durationDays * DAY_MS).toISOString();
+
+    const record = {
+      user_id: String(user.id),
+      store_id: store?.id ? String(store.id) : null,
+      trial_started_at: existingSub?.trial_started_at || user.created_at || activatedAt,
+      trial_ends_at: existingSub?.trial_ends_at || expiresAt,
+      plan: cleanPlan,
+      plan_name: cleanPlan === 'yearly' ? 'Annual Partner Plan' : 'Monthly Partner Plan',
+      status: 'active',
+      amount,
+      payment_method,
+      upi_vpa: GPAY_MERCHANT.vpa,
+      transaction_ref: transaction_ref ? String(transaction_ref).trim() : `GPAY_${Date.now()}`,
+      activated_at: activatedAt,
+      expires_at: expiresAt,
+      updated_at: activatedAt
+    };
+
+    await db.collection('subscriptions').doc(String(user.id)).set(record, { merge: true });
+    const subscription = await getUserSubscription(user, store);
+
+    console.log(`[Subscription] Partner ${user.id} activated ${cleanPlan} plan (₹${amount})`);
+    return res.json({
+      success: true,
+      message: `${record.plan_name} (₹${amount}) activated successfully!`,
+      subscription
+    });
+  } catch (err) {
+    console.error('[Subscription] Activation error:', err.message);
+    return res.status(500).json({ success: false, error: 'Failed to activate subscription: ' + err.message });
+  }
+});
+
+// 6. Delete Account Permanently & Cascade All Data Across Cloud SQL, Firestore, Local DB & Cloudinary
 router.delete('/account', requireAuth, async (req, res) => {
   try {
-    const userId = req.user.id;
+    const userId = String(req.user.id);
+    const userRecord = await User.findById(userId).catch(() => null);
     console.log(`[Auth] Initiating permanent cascading deletion for user: ${userId} (${req.user.role})`);
 
-    // 1. If Dukandar, delete associated store and all store child records
+    const deletedCounts = {
+      messages: 0,
+      conversations: 0,
+      reviews: 0,
+      offers: 0,
+      products: 0,
+      enquiries: 0,
+      stores: 0
+    };
+
+    const deleteConvAndMessages = async (convId) => {
+      if (!convId) return;
+      try {
+        const msgs = await Message.listByConversation(convId, { limit: 200 });
+        for (const m of msgs) {
+          await Message.delete(m.id).catch(() => {});
+          deletedCounts.messages++;
+        }
+        const msgSnap = await db.collection('messages').where('conversation_id', '==', String(convId)).get();
+        for (const mDoc of msgSnap.docs) {
+          await Message.delete(mDoc.id).catch(() => {});
+        }
+      } catch {}
+      await Conversation.delete(convId).catch(() => {});
+      deletedCounts.conversations++;
+    };
+
+    // 1. If Dukandar (or owns any store), delete all store child records & store itself
     const store = await Store.findByOwnerId(userId);
+    const deletedStoreId = store?.id ? String(store.id) : null;
     if (store) {
-      const storeId = store.id;
-      console.log(`[Auth] Deleting associated store: ${storeId}`);
+      const storeId = String(store.id);
+      console.log(`[Auth] Cascading deletion for store: ${storeId}`);
 
-      // 1a. Delete all products belonging to store
+      // 1a. Delete all store conversations & their messages (Cloud SQL + Firestore)
       try {
-        const prodSnap = await db.collection('products').where('store_id', '==', storeId).get();
-        for (const doc of prodSnap.docs) {
-          await Product.delete(doc.id).catch(() => { });
-        }
-      } catch (e) {
-        console.warn('[Auth] Error deleting store products:', e.message);
-      }
-
-      // 1b. Delete all offers belonging to store
-      try {
-        const offerSnap = await db.collection('offers').where('store_id', '==', storeId).get();
-        for (const doc of offerSnap.docs) {
-          await Offer.delete(doc.id).catch(() => { });
-        }
-      } catch (e) {
-        console.warn('[Auth] Error deleting store offers:', e.message);
-      }
-
-      // 1c. Delete all reviews for this store
-      try {
-        const revSnap = await db.collection('store_reviews').where('store_id', '==', storeId).get();
-        for (const doc of revSnap.docs) {
-          await db.collection('store_reviews').doc(doc.id).delete().catch(() => { });
-        }
-      } catch (e) {
-        console.warn('[Auth] Error deleting store reviews:', e.message);
-      }
-
-      // 1d. Delete all conversations & messages for this store
-      try {
-        const convSnap = await db.collection('conversations').where('store_id', '==', storeId).get();
-        for (const cDoc of convSnap.docs) {
-          const msgSnap = await db.collection('messages').where('conversation_id', '==', cDoc.id).get();
-          for (const mDoc of msgSnap.docs) {
-            await db.collection('messages').doc(mDoc.id).delete().catch(() => { });
-          }
-          await db.collection('conversations').doc(cDoc.id).delete().catch(() => { });
+        const storeConvs = await Conversation.listByUser(userId, 'dukandar', storeId);
+        const convIds = new Set(storeConvs.map(c => String(c.id)));
+        const snap = await db.collection('conversations').where('store_id', '==', storeId).get();
+        for (const cDoc of snap.docs) convIds.add(String(cDoc.id));
+        for (const cid of convIds) {
+          await deleteConvAndMessages(cid);
         }
       } catch (e) {
         console.warn('[Auth] Error deleting store conversations:', e.message);
       }
 
-      // 1e. Delete store record itself
-      await Store.delete(storeId).catch(() => { });
+      // 1b. Delete all reviews for this store (Cloud SQL + Firestore)
+      try {
+        const storeReviews = await Review.listByStore(storeId, { limit: 200 });
+        const revIds = new Set(storeReviews.map(r => String(r.id)));
+        const revSnap = await db.collection('store_reviews').where('store_id', '==', storeId).get();
+        for (const doc of revSnap.docs) revIds.add(String(doc.id));
+        for (const rid of revIds) {
+          await Review.delete(rid).catch(() => {});
+          deletedCounts.reviews++;
+        }
+      } catch (e) {
+        console.warn('[Auth] Error deleting store reviews:', e.message);
+      }
+
+      // 1c. Delete all offers belonging to store (Cloud SQL + Firestore)
+      try {
+        const storeOffers = await Offer.listByStore(storeId);
+        const offerIds = new Set(storeOffers.map(o => String(o.id)));
+        const offerSnap = await db.collection('offers').where('store_id', '==', storeId).get();
+        for (const doc of offerSnap.docs) offerIds.add(String(doc.id));
+        for (const oid of offerIds) {
+          await Offer.delete(oid).catch(() => {});
+          deletedCounts.offers++;
+        }
+      } catch (e) {
+        console.warn('[Auth] Error deleting store offers:', e.message);
+      }
+
+      // 1d. Delete all products belonging to store (Cloud SQL + Firestore + Cloudinary)
+      try {
+        const storeProducts = await Product.listByStore(storeId);
+        const prodMap = new Map();
+        for (const p of storeProducts) prodMap.set(String(p.id), p);
+        const prodSnap = await db.collection('products').where('store_id', '==', storeId).get();
+        for (const doc of prodSnap.docs) {
+          if (!prodMap.has(String(doc.id))) prodMap.set(String(doc.id), doc.data());
+        }
+        for (const [pid, prod] of prodMap.entries()) {
+          if (prod?.image_url) deleteFromCloudinary(prod.image_url).catch(() => {});
+          await Product.delete(pid).catch(() => {});
+          deletedCounts.products++;
+        }
+      } catch (e) {
+        console.warn('[Auth] Error deleting store products:', e.message);
+      }
+
+      // 1e. Cleanup Cloudinary banner & logo and delete store itself
+      if (store.banner_url) deleteFromCloudinary(store.banner_url).catch(() => {});
+      if (store.logo_url) deleteFromCloudinary(store.logo_url).catch(() => {});
+      await Store.delete(storeId).catch(() => {});
+      deletedCounts.stores++;
     }
 
-    // 2. Delete all customer conversations & messages
+    // 2. Delete all customer conversations & their messages (Cloud SQL + Firestore)
     try {
+      const custConvs = await Conversation.listByUser(userId, 'customer');
+      const convIds = new Set(custConvs.map(c => String(c.id)));
       const custConvSnap = await db.collection('conversations').where('customer_id', '==', userId).get();
-      for (const cDoc of custConvSnap.docs) {
-        const msgSnap = await db.collection('messages').where('conversation_id', '==', cDoc.id).get();
-        for (const mDoc of msgSnap.docs) {
-          await db.collection('messages').doc(mDoc.id).delete().catch(() => { });
-        }
-        await db.collection('conversations').doc(cDoc.id).delete().catch(() => { });
+      for (const cDoc of custConvSnap.docs) convIds.add(String(cDoc.id));
+      for (const cid of convIds) {
+        await deleteConvAndMessages(cid);
       }
     } catch (e) {
       console.warn('[Auth] Error deleting customer conversations:', e.message);
     }
 
-    // 3. Delete any messages sent by user
+    // 3. Delete any orphan messages sent by user (Cloud SQL + Firestore)
     try {
+      const senderMsgs = await Message.listBySender(userId);
+      const msgIds = new Set(senderMsgs.map(m => String(m.id)));
       const msgSnap = await db.collection('messages').where('sender_id', '==', userId).get();
-      for (const mDoc of msgSnap.docs) {
-        await db.collection('messages').doc(mDoc.id).delete().catch(() => { });
+      for (const mDoc of msgSnap.docs) msgIds.add(String(mDoc.id));
+      for (const mid of msgIds) {
+        await Message.delete(mid).catch(() => {});
+        deletedCounts.messages++;
       }
     } catch (e) {
       console.warn('[Auth] Error deleting user messages:', e.message);
     }
 
-    // 4. Delete all customer reviews written by user
+    // 4. Delete all reviews written by user (Cloud SQL + Firestore)
     try {
+      const userReviews = await Review.listByUser(userId);
+      const revIds = new Set(userReviews.map(r => String(r.id)));
       const userRevSnap = await db.collection('store_reviews').where('user_id', '==', userId).get();
-      for (const doc of userRevSnap.docs) {
-        await db.collection('store_reviews').doc(doc.id).delete().catch(() => { });
+      for (const doc of userRevSnap.docs) revIds.add(String(doc.id));
+      for (const rid of revIds) {
+        await Review.delete(rid).catch(() => {});
+        deletedCounts.reviews++;
       }
     } catch (e) {
       console.warn('[Auth] Error deleting user reviews:', e.message);
     }
 
-    // 5. Delete all reverse enquiries & bids created by user
+    // 5. Delete all reverse enquiries & responses for user (Cloud SQL + Firestore)
     try {
+      const custEnqs = await Enquiry.listByCustomer(userId);
+      const enqIds = new Set(custEnqs.map(e => String(e.id)));
       const enqSnap = await db.collection('enquiries').where('customer_id', '==', userId).get();
-      for (const doc of enqSnap.docs) {
-        await db.collection('enquiries').doc(doc.id).delete().catch(() => { });
-      }
-      const bidsSnap = await db.collection('enquiry_bids').where('dukandar_id', '==', userId).get();
-      for (const doc of bidsSnap.docs) {
-        await db.collection('enquiry_bids').doc(doc.id).delete().catch(() => { });
+      for (const doc of enqSnap.docs) enqIds.add(String(doc.id));
+      for (const eid of enqIds) {
+        await Enquiry.delete(eid).catch(() => {});
+        deletedCounts.enquiries++;
       }
     } catch (e) {
       console.warn('[Auth] Error deleting user enquiries:', e.message);
     }
 
-    // 6. Finally, delete the User record
+    // 6. Delete user subscription & OTP documents
+    try {
+      await db.collection('subscriptions').doc(userId).delete().catch(() => {});
+      if (userRecord?.email) {
+        const otpSnap = await db.collection('email_otps').where('email', '==', String(userRecord.email).toLowerCase()).get();
+        for (const doc of otpSnap.docs) {
+          await db.collection('email_otps').doc(doc.id).delete().catch(() => {});
+        }
+      }
+    } catch {}
+
+    // 7. Delete user avatar & User record from Cloud SQL + Firestore
+    if (userRecord?.avatar_url) deleteFromCloudinary(userRecord.avatar_url).catch(() => {});
     await User.delete(userId);
 
-    console.log(`[Auth] User ${userId} and all related records deleted permanently.`);
+    // 8. Notify live apps if a store was deleted so radar removes it immediately
+    if (deletedStoreId) {
+      try {
+        const io = getIO();
+        const ev = { storeId: deletedStoreId, store_id: deletedStoreId };
+        io.emit('store_deleted', ev);
+        io.to('radar').emit('store_deleted', ev);
+      } catch {}
+    }
+
+    console.log(`[Auth] User ${userId} and all related records deleted permanently:`, deletedCounts);
     return res.json({
       success: true,
-      message: 'User account and all relative table data permanently deleted.'
+      message: 'Account and all related data permanently deleted from Firebase Cloud SQL & DB.',
+      deleted: deletedCounts
     });
   } catch (err) {
     console.error('[Auth] Error during cascading account deletion:', err.message);

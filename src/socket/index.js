@@ -41,6 +41,14 @@ function initSocket(httpServer) {
       }
     }
 
+    // Allow client to join personal user room explicitly
+    socket.on('join_user', (userId) => {
+      if (userId) {
+        socket.join(`user:${userId}`);
+        console.log(`[Socket.io] ${socket.id} joined user:${userId}`);
+      }
+    });
+
     // Dukandar auto-joins their store room
     socket.on('join_store', (storeId) => {
       if (storeId) {
@@ -98,16 +106,30 @@ function initSocket(httpServer) {
         }).catch(() => {});
 
         // 3. Notify store channel and user channel with background alert notification & live message
-        Conversation.findById(conversation_id).then(conv => {
+        Conversation.findById(conversation_id).then(async (conv) => {
           if (conv) {
-            io.to(`store:${conv.store_id}`).emit('new_message', newMsg);
+            const store = await Store.findById(conv.store_id).catch(() => null);
+            const storeName = store?.name || 'Local Store';
+            const enrichedMsg = {
+              ...newMsg,
+              store_id: String(conv.store_id),
+              store_name: storeName
+            };
+            io.to(`store:${conv.store_id}`).emit('new_message', enrichedMsg);
             io.to(`store:${conv.store_id}`).emit('chat_notification', {
               conversation_id,
-              message: newMsg
+              store_id: String(conv.store_id),
+              store_name: storeName,
+              customer_id: String(conv.customer_id),
+              message: enrichedMsg
             });
+            io.to(`user:${conv.customer_id}`).emit('new_message', enrichedMsg);
             io.to(`user:${conv.customer_id}`).emit('chat_notification', {
               conversation_id,
-              message: newMsg
+              store_id: String(conv.store_id),
+              store_name: storeName,
+              customer_id: String(conv.customer_id),
+              message: enrichedMsg
             });
           }
         }).catch(() => {});
@@ -138,10 +160,11 @@ function initSocket(httpServer) {
     socket.on('toggle_store_status', async ({ storeId, isOpen }) => {
       try {
         const nextOpen = Boolean(isOpen);
-        await Store.toggleLiveStatus(storeId, nextOpen);
+        const updatedStore = await Store.toggleLiveStatus(storeId, nextOpen);
         const payload = {
           storeId: String(storeId),
           store_id: String(storeId),
+          store_name: updatedStore?.name || 'Local Store',
           is_live_open: nextOpen,
           isLiveOpen: nextOpen
         };

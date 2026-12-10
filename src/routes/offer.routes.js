@@ -68,11 +68,17 @@ router.post('/', requireAuth, requireRole('dukandar', 'superadmin'), async (req,
 
     // Broadcast new offer to all clients, radar, and store room
     try {
+      const store = await Store.findById(targetStoreId).catch(() => null);
+      const enrichedOffer = {
+        ...offer,
+        store_name: store?.name || 'Local Store',
+        store_category: store?.category || 'General'
+      };
       const io = getIO();
-      const ev = { storeId: String(targetStoreId), store_id: String(targetStoreId), offer };
-      io.emit('new_flash_offer', offer);
+      const ev = { storeId: String(targetStoreId), store_id: String(targetStoreId), store_name: enrichedOffer.store_name, offer: enrichedOffer };
+      io.emit('new_flash_offer', enrichedOffer);
       io.emit('offer_created', ev);
-      io.to('radar').emit('new_flash_offer', offer);
+      io.to('radar').emit('new_flash_offer', enrichedOffer);
       io.to('radar').emit('offer_created', ev);
       io.to(`store:${targetStoreId}`).emit('offer_created', ev);
     } catch (e) {}

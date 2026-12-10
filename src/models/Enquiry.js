@@ -276,6 +276,29 @@ class EnquiryModel {
     await db.collection(COLLECTION_ENQUIRIES).doc(String(id)).update({ status: 'closed' });
     return true;
   }
+
+  static async delete(id) {
+    if (!id) return false;
+    const formattedId = toUUID(id);
+    try {
+      const respSnap = await db.collection(COLLECTION_RESPONSES).where('enquiry_id', '==', String(id)).get();
+      for (const rDoc of respSnap.docs) {
+        await db.collection(COLLECTION_RESPONSES).doc(rDoc.id).delete().catch(() => {});
+      }
+    } catch {}
+    try {
+      const mutation = `
+        mutation DeleteEnquiry($id: UUID!) {
+          enquiry_delete(id: $id)
+        }
+      `;
+      await executeDataConnect(mutation, { id: formattedId });
+    } catch (err) {
+      console.warn('[Firebase DataConnect] delete enquiry error:', err.message);
+    }
+    await db.collection(COLLECTION_ENQUIRIES).doc(String(id)).delete();
+    return true;
+  }
 }
 
 module.exports = EnquiryModel;

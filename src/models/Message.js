@@ -176,6 +176,44 @@ class MessageModel {
     if (batch) await batch.commit();
     return true;
   }
+
+  static async listBySender(senderId) {
+    if (!senderId) return [];
+    const formattedSenderId = toUUID(senderId);
+    try {
+      const q = `
+        query ListMessagesBySender($senderId: UUID!) {
+          messages(where: { senderId: { eq: $senderId } }, limit: 200) {
+            id
+            conversationId
+          }
+        }
+      `;
+      const res = await executeDataConnect(q, { senderId: formattedSenderId });
+      if (Array.isArray(res.data?.messages)) {
+        return res.data.messages.map(m => ({ id: m.id, conversation_id: m.conversationId }));
+      }
+    } catch {}
+    const snap = await db.collection(COLLECTION).where('sender_id', '==', String(senderId)).get();
+    return snap.docs.map(d => d.data());
+  }
+
+  static async delete(id) {
+    if (!id) return false;
+    const formattedId = toUUID(id);
+    try {
+      const mutation = `
+        mutation DeleteMessage($id: UUID!) {
+          message_delete(id: $id)
+        }
+      `;
+      await executeDataConnect(mutation, { id: formattedId });
+    } catch (err) {
+      console.warn('[Firebase DataConnect] delete message error:', err.message);
+    }
+    await db.collection(COLLECTION).doc(String(id)).delete();
+    return true;
+  }
 }
 
 module.exports = MessageModel;

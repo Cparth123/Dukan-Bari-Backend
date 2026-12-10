@@ -234,6 +234,23 @@ class ConversationModel {
     await db.collection(COLLECTION).doc(String(id)).set(updates, { merge: true });
     return true;
   }
+
+  static async delete(id) {
+    if (!id) return false;
+    const formattedId = toUUID(id);
+    try {
+      const mutation = `
+        mutation DeleteConversation($id: UUID!) {
+          conversation_delete(id: $id)
+        }
+      `;
+      await executeDataConnect(mutation, { id: formattedId });
+    } catch (err) {
+      console.warn('[Firebase DataConnect] delete conversation error:', err.message);
+    }
+    await db.collection(COLLECTION).doc(String(id)).delete();
+    return true;
+  }
 }
 
 module.exports = ConversationModel;

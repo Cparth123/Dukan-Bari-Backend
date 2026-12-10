@@ -126,6 +126,51 @@ class ReviewModel {
 
     return review;
   }
+
+  static async listByUser(userId) {
+    if (!userId) return [];
+    const formattedUserId = toUUID(userId);
+    try {
+      const q = `
+        query ListUserReviews($userId: UUID!) {
+          storeReviews(where: { userId: { eq: $userId } }) {
+            id
+            storeId
+            userId
+          }
+        }
+      `;
+      const res = await executeDataConnect(q, { userId: formattedUserId });
+      if (Array.isArray(res.data?.storeReviews)) {
+        return res.data.storeReviews.map(r => ({
+          id: r.id,
+          store_id: r.storeId,
+          user_id: r.userId
+        }));
+      }
+    } catch (err) {
+      console.warn('[Firebase DataConnect] listByUser reviews notice:', err.message);
+    }
+    const snap = await db.collection(COLLECTION).where('user_id', '==', String(userId)).get();
+    return snap.docs.map(d => d.data());
+  }
+
+  static async delete(id) {
+    if (!id) return false;
+    const formattedId = toUUID(id);
+    try {
+      const mutation = `
+        mutation DeleteReview($id: UUID!) {
+          storeReview_delete(id: $id)
+        }
+      `;
+      await executeDataConnect(mutation, { id: formattedId });
+    } catch (err) {
+      console.warn('[Firebase DataConnect] delete review error:', err.message);
+    }
+    await db.collection(COLLECTION).doc(String(id)).delete();
+    return true;
+  }
 }
 
 module.exports = ReviewModel;

@@ -158,6 +158,7 @@ router.patch('/:id/status', requireAuth, requireRole('dukandar', 'superadmin'), 
       const payload = {
         storeId: String(store.id),
         store_id: String(store.id),
+        store_name: store.name || updated?.name || 'Local Store',
         is_live_open: Boolean(is_live_open),
         isLiveOpen: Boolean(is_live_open)
       };

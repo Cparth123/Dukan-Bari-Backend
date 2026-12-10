@@ -444,6 +444,24 @@ class StoreModel {
       .filter(s => s.distance_km <= radiusKm)
       .sort((a, b) => a.distance_km - b.distance_km);
   }
+
+  static async delete(id) {
+    if (!id) return false;
+    const formattedId = toUUID(id);
+    try {
+      const mutation = `
+        mutation DeleteStore($id: UUID!) {
+          store_delete(id: $id)
+        }
+      `;
+      await executeDataConnect(mutation, { id: formattedId });
+      console.log('[Firebase DataConnect] Successfully deleted Store from Cloud SQL:', id);
+    } catch (err) {
+      console.warn('[Firebase DataConnect] delete store error:', err.message);
+    }
+    await db.collection(COLLECTION).doc(String(id)).delete();
+    return true;
+  }
 }
 
 module.exports = StoreModel;

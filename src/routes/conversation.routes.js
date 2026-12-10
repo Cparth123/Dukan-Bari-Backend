@@ -117,13 +117,21 @@ router.post('/:id/messages', requireAuth, async (req, res) => {
       io.to(`conversation:${req.params.id}`).emit('new_message', msg);
       const conv = await Conversation.findById(req.params.id);
       if (conv) {
+        const store = await Store.findById(conv.store_id).catch(() => null);
+        const storeName = store?.name || 'Local Store';
+        const enrichedMsg = { ...msg, store_id: String(conv.store_id), store_name: storeName };
         io.to(`store:${conv.store_id}`).emit('chat_notification', {
           conversation_id: req.params.id,
-          message: msg
+          store_id: String(conv.store_id),
+          store_name: storeName,
+          message: enrichedMsg
         });
+        io.to(`user:${conv.customer_id}`).emit('new_message', enrichedMsg);
         io.to(`user:${conv.customer_id}`).emit('chat_notification', {
           conversation_id: req.params.id,
-          message: msg
+          store_id: String(conv.store_id),
+          store_name: storeName,
+          message: enrichedMsg
         });
       }
     } catch (e) { }
