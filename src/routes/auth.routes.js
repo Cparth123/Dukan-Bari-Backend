@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const bcrypt = require('bcryptjs');
-const { User, Store, Product, Offer, Conversation, Message, Review, Enquiry } = require('../models');
+const { User, Store, Product, Offer, Conversation, Message, Review, Enquiry, Subscription } = require('../models');
 const { db } = require('../config/firebase');
 const { generateToken, requireAuth } = require('../middleware/auth');
 const { verifyGoogleToken } = require('../services/googleAuth');
@@ -70,46 +70,80 @@ async function getUserSubscription(user, store = null) {
 
   let saved = null;
   try {
-    const doc = await db.collection('subscriptions').doc(String(user.id)).get();
-    saved = doc.exists ? doc.data() : null;
+    saved = await Subscription.findByUserId(user.id);
   } catch {}
 
   if (!saved) {
-    saved = {
-      user_id: String(user.id),
-      store_id: store?.id ? String(store.id) : null,
-      trial_started_at: new Date(trialStartMs).toISOString(),
-      trial_ends_at: trialEndsAt,
-      plan: 'trial_7d',
-      status: 'trial',
-      amount: 0,
-      created_at: accountCreatedAt,
-      updated_at: new Date().toISOString()
-    };
     try {
-      await db.collection('subscriptions').doc(String(user.id)).set(saved, { merge: true });
+      saved = await Subscription.upsertByUser({
+        user_id: String(user.id),
+        store_id: store?.id ? String(store.id) : null,
+        trial_started_at: new Date(trialStartMs).toISOString(),
+        trial_ends_at: trialEndsAt,
+        plan: 'trial_7d',
+        plan_name: '7-Day Free Trial',
+        status: 'trial',
+        payment_status: 'trial',
+        pending: false,
+        done: true,
+        amount: 0,
+        create_date: accountCreatedAt,
+        created_at: accountCreatedAt,
+        expire_date: trialEndsAt,
+        expires_at: trialEndsAt,
+        updated_at: new Date().toISOString()
+      });
     } catch {}
   }
 
   const nowMs = Date.now();
-  const effectiveTrialStart = saved.trial_started_at || accountCreatedAt;
+  const effectiveTrialStart = saved?.trial_started_at || accountCreatedAt;
   const effectiveTrialEndMs = (Date.parse(effectiveTrialStart) || trialStartMs) + 7 * DAY_MS;
 
-  if (saved.plan && saved.plan !== 'trial_7d' && saved.expires_at) {
+  if (saved?.plan && saved.plan !== 'trial_7d' && saved.expires_at) {
     const expMs = Date.parse(saved.expires_at) || 0;
+    const isPending = Boolean(saved.pending || saved.is_pending || saved.payment_status === 'pending');
+    if (isPending) {
+      return {
+        id: saved.id || String(user.id),
+        plan: saved.plan,
+        plan_name: saved.plan === 'yearly' ? 'Annual Partner Plan' : 'Monthly Partner Plan',
+        status: 'pending',
+        payment_status: 'pending',
+        pending: true,
+        done: false,
+        amount: saved.plan === 'yearly' ? 1188 : 99,
+        is_active: false,
+        is_trial: false,
+        days_remaining: Math.max(0, Math.ceil((effectiveTrialEndMs - nowMs) / DAY_MS)),
+        create_date: saved.create_date || saved.created_at || accountCreatedAt,
+        trial_started_at: effectiveTrialStart,
+        trial_ends_at: new Date(effectiveTrialEndMs).toISOString(),
+        activated_at: null,
+        expire_date: saved.expire_date || saved.expires_at,
+        expires_at: saved.expires_at,
+        transaction_ref: saved.transaction_ref || null
+      };
+    }
     if (expMs > nowMs) {
       const daysLeft = Math.max(1, Math.ceil((expMs - nowMs) / DAY_MS));
       return {
+        id: saved.id || String(user.id),
         plan: saved.plan,
         plan_name: saved.plan === 'yearly' ? 'Annual Partner Plan' : 'Monthly Partner Plan',
         status: 'active',
+        payment_status: 'done',
+        pending: false,
+        done: true,
         amount: saved.plan === 'yearly' ? 1188 : 99,
         is_active: true,
         is_trial: false,
         days_remaining: daysLeft,
+        create_date: saved.create_date || saved.created_at || accountCreatedAt,
         trial_started_at: effectiveTrialStart,
         trial_ends_at: new Date(effectiveTrialEndMs).toISOString(),
         activated_at: saved.activated_at || saved.updated_at,
+        expire_date: saved.expire_date || saved.expires_at,
         expires_at: saved.expires_at,
         transaction_ref: saved.transaction_ref || null
       };
@@ -118,18 +152,36 @@ async function getUserSubscription(user, store = null) {
 
   const trialDaysLeft = Math.max(0, Math.ceil((effectiveTrialEndMs - nowMs) / DAY_MS));
   const isTrialActive = nowMs < effectiveTrialEndMs;
+  const trialExpireIso = new Date(effectiveTrialEndMs).toISOString();
+  if (!isTrialActive && saved && saved.status !== 'expired') {
+    Subscription.upsertByUser({
+      ...saved,
+      status: 'expired',
+      payment_status: 'expired',
+      pending: false,
+      done: false,
+      expire_date: trialExpireIso,
+      expires_at: trialExpireIso
+    }).catch(() => {});
+  }
   return {
+    id: saved?.id || String(user.id),
     plan: isTrialActive ? 'trial_7d' : 'expired',
     plan_name: isTrialActive ? '7-Day Free Trial' : 'Trial Expired',
     status: isTrialActive ? 'trial' : 'expired',
+    payment_status: isTrialActive ? 'trial' : 'expired',
+    pending: false,
+    done: isTrialActive,
     amount: 0,
     is_active: isTrialActive,
     is_trial: true,
     days_remaining: trialDaysLeft,
+    create_date: saved?.create_date || saved?.created_at || accountCreatedAt,
     trial_started_at: effectiveTrialStart,
-    trial_ends_at: new Date(effectiveTrialEndMs).toISOString(),
+    trial_ends_at: trialExpireIso,
     activated_at: effectiveTrialStart,
-    expires_at: new Date(effectiveTrialEndMs).toISOString(),
+    expire_date: trialExpireIso,
+    expires_at: trialExpireIso,
     transaction_ref: null
   };
 }
@@ -777,7 +829,7 @@ router.get('/subscription', requireAuth, async (req, res) => {
 
 router.post('/subscription', requireAuth, async (req, res) => {
   try {
-    const { plan, transaction_ref, payment_method = 'gpay_upi' } = req.body;
+    const { plan, transaction_ref, payment_method = 'gpay_upi', payment_status = 'done' } = req.body;
     const cleanPlan = String(plan || '').toLowerCase().trim();
     if (!['monthly', 'yearly'].includes(cleanPlan)) {
       return res.status(400).json({ success: false, error: 'Invalid subscription plan. Choose monthly or yearly.' });
@@ -792,38 +844,51 @@ router.post('/subscription', requireAuth, async (req, res) => {
 
     const amount = cleanPlan === 'yearly' ? 1188 : 99;
     const durationDays = cleanPlan === 'yearly' ? 365 : 30;
-    const activatedAt = new Date().toISOString();
+    const nowIso = new Date().toISOString();
+    const isPending = String(payment_status).toLowerCase() === 'pending';
+    const isDone = !isPending;
+    const activatedAt = isDone ? nowIso : null;
     const expiresAt = new Date(Date.now() + durationDays * DAY_MS).toISOString();
 
     const record = {
       user_id: String(user.id),
       store_id: store?.id ? String(store.id) : null,
-      trial_started_at: existingSub?.trial_started_at || user.created_at || activatedAt,
+      create_date: existingSub?.create_date || user.created_at || nowIso,
+      created_at: existingSub?.create_date || user.created_at || nowIso,
+      trial_started_at: existingSub?.trial_started_at || user.created_at || nowIso,
       trial_ends_at: existingSub?.trial_ends_at || expiresAt,
       plan: cleanPlan,
       plan_name: cleanPlan === 'yearly' ? 'Annual Partner Plan' : 'Monthly Partner Plan',
-      status: 'active',
+      status: isPending ? 'pending' : 'active',
+      payment_status: isPending ? 'pending' : 'done',
+      pending: isPending,
+      done: isDone,
+      is_pending: isPending,
+      is_done: isDone,
       amount,
       payment_method,
       upi_vpa: GPAY_MERCHANT.vpa,
-      transaction_ref: transaction_ref ? String(transaction_ref).trim() : `GPAY_${Date.now()}`,
+      transaction_ref: transaction_ref ? String(transaction_ref).trim() : (isDone ? `GPAY_${Date.now()}` : null),
       activated_at: activatedAt,
+      expire_date: expiresAt,
       expires_at: expiresAt,
-      updated_at: activatedAt
+      updated_at: nowIso
     };
 
-    await db.collection('subscriptions').doc(String(user.id)).set(record, { merge: true });
+    await Subscription.upsertByUser(record);
     const subscription = await getUserSubscription(user, store);
 
-    console.log(`[Subscription] Partner ${user.id} activated ${cleanPlan} plan (₹${amount})`);
+    console.log(`[Subscription] Partner ${user.id} ${isPending ? 'pending' : 'activated'} ${cleanPlan} plan (₹${amount})`);
     return res.json({
       success: true,
-      message: `${record.plan_name} (₹${amount}) activated successfully!`,
+      message: isPending
+        ? `${record.plan_name} (₹${amount}) payment marked pending verification.`
+        : `${record.plan_name} (₹${amount}) activated successfully!`,
       subscription
     });
   } catch (err) {
     console.error('[Subscription] Activation error:', err.message);
-    return res.status(500).json({ success: false, error: 'Failed to activate subscription: ' + err.message });
+    return res.status(500).json({ success: false, error: 'Failed to update subscription: ' + err.message });
   }
 });
 
@@ -989,9 +1054,9 @@ router.delete('/account', requireAuth, async (req, res) => {
       console.warn('[Auth] Error deleting user enquiries:', e.message);
     }
 
-    // 6. Delete user subscription & OTP documents
+    // 6. Delete user subscription & OTP documents (Cloud SQL + Firestore)
     try {
-      await db.collection('subscriptions').doc(userId).delete().catch(() => {});
+      await Subscription.deleteByUserId(userId).catch(() => {});
       if (userRecord?.email) {
         const otpSnap = await db.collection('email_otps').where('email', '==', String(userRecord.email).toLowerCase()).get();
         for (const doc of otpSnap.docs) {
