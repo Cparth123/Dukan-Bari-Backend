@@ -469,6 +469,46 @@
       "attempts": 0,
       "expires_at": 1796474255609,
       "created_at": "2026-12-05T12:27:35.609Z"
+    },
+    "signup_YXBpX2N1c3RfMTc5NjkwMDk1OTQ0NUBleGFtcGxlLmNvbQ": {
+      "id": "signup_YXBpX2N1c3RfMTc5NjkwMDk1OTQ0NUBleGFtcGxlLmNvbQ",
+      "email": "api_cust_1796900959445@example.com",
+      "purpose": "signup",
+      "otp_hmac": "2102293c706f863836692c41b67e90194dafd9fcea3912d5fe46de101fbc6d34",
+      "verified": false,
+      "attempts": 0,
+      "expires_at": 1796901559870,
+      "created_at": "2026-12-10T11:09:19.871Z"
+    },
+    "signup_YXBpX3Nob3BfMTc5NjkwMDk1OTQ0NUBleGFtcGxlLmNvbQ": {
+      "id": "signup_YXBpX3Nob3BfMTc5NjkwMDk1OTQ0NUBleGFtcGxlLmNvbQ",
+      "email": "api_shop_1796900959445@example.com",
+      "purpose": "signup",
+      "otp_hmac": "beb8766718e6a4c5e433423c15cc28f4b227a173ce8c07615d265cb7e6611166",
+      "verified": false,
+      "attempts": 0,
+      "expires_at": 1796901569696,
+      "created_at": "2026-12-10T11:09:29.696Z"
+    },
+    "login_YXBpX2N1c3RfMTc5NjkwMDk1OTQ0NUBleGFtcGxlLmNvbQ": {
+      "id": "login_YXBpX2N1c3RfMTc5NjkwMDk1OTQ0NUBleGFtcGxlLmNvbQ",
+      "email": "api_cust_1796900959445@example.com",
+      "purpose": "login",
+      "otp_hmac": "81ca3666788600d6b76863963464797d5ce87b9a13b8eaa332d35932360a907b",
+      "verified": false,
+      "attempts": 1,
+      "expires_at": 1796901576155,
+      "created_at": "2026-12-10T11:09:36.155Z"
+    },
+    "forgot_password_YXBpX2N1c3RfMTc5NjkwMDk1OTQ0NUBleGFtcGxlLmNvbQ": {
+      "id": "forgot_password_YXBpX2N1c3RfMTc5NjkwMDk1OTQ0NUBleGFtcGxlLmNvbQ",
+      "email": "api_cust_1796900959445@example.com",
+      "purpose": "forgot_password",
+      "otp_hmac": "f2afe39475dfcc6e980ad6c8eca2fe091aa5b685c5844e19612ec1205dd9762d",
+      "verified": false,
+      "attempts": 0,
+      "expires_at": 1796901578451,
+      "created_at": "2026-12-10T11:09:38.451Z"
     }
   },
   "offers": {},
@@ -574,5 +614,7 @@
     }
   },
   "messages": {},
-  "store_reviews": {}
+  "store_reviews": {},
+  "subscriptions": {},
+  "payment_logs": {}
 }
