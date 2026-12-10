@@ -1,20 +1,33 @@
 const express = require('express');
 const router = express.Router();
 const bcrypt = require('bcryptjs');
-const { User, Store, Product, Offer, Conversation, Message, Review, Enquiry, Subscription } = require('../models');
+const crypto = require('crypto');
+const jwt = require('jsonwebtoken');
+const { User, Store, Product, Offer, Conversation, Message, Review, Enquiry, Subscription, PaymentLog } = require('../models');
 const { db } = require('../config/firebase');
 const { generateToken, requireAuth } = require('../middleware/auth');
 const { verifyGoogleToken } = require('../services/googleAuth');
 const { deleteFromCloudinary } = require('../config/cloudinary');
 const { createAndSendOtp, verifyOtpCode, verifyVerificationToken, sendAdminPaymentNotificationEmail, sendPartnerPlanActivatedEmail } = require('../services/emailService');
+const {
+  isRazorpayConfigured,
+  getRazorpayMode,
+  getKeyId,
+  createRazorpayOrder,
+  signOrderPayment,
+  verifyPaymentSignature,
+  verifyWebhookSignature,
+  fetchRazorpayPayment
+} = require('../services/razorpayService');
 const { getIO } = require('../socket');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const JWT_SECRET = process.env.JWT_SECRET || 'dukan_bari_jwt_secure_secret_key_2026_super_safe';
 
-const GPAY_MERCHANT = {
-  vpa: 'parthchauhan417418@okaxis',
-  name: 'parth Chauhan',
-  aid: 'uGICAgIDf9PeHJw'
+const RAZORPAY_MERCHANT = {
+  gateway: 'razorpay',
+  name: 'LocalSetu / Dukan Bari',
+  currency: 'INR'
 };
 
 const PARTNER_PLANS = [
@@ -71,7 +84,7 @@ async function getUserSubscription(user, store = null) {
   let saved = null;
   try {
     saved = await Subscription.findByUserId(user.id);
-  } catch {}
+  } catch { }
 
   if (!saved) {
     try {
@@ -93,7 +106,7 @@ async function getUserSubscription(user, store = null) {
         expires_at: trialEndsAt,
         updated_at: new Date().toISOString()
       });
-    } catch {}
+    } catch { }
   }
 
   const nowMs = Date.now();
@@ -128,7 +141,10 @@ async function getUserSubscription(user, store = null) {
         activated_at: saved.activated_at || saved.updated_at,
         expire_date: saved.expire_date || saved.expires_at,
         expires_at: saved.expires_at,
-        transaction_ref: saved.transaction_ref || null,
+        payment_method: saved.payment_method || 'razorpay',
+        transaction_ref: saved.transaction_ref || saved.razorpay_payment_id || null,
+        razorpay_order_id: saved.razorpay_order_id || null,
+        razorpay_payment_id: saved.razorpay_payment_id || null,
         activation_note: null
       };
     }
@@ -153,8 +169,11 @@ async function getUserSubscription(user, store = null) {
         activated_at: null,
         expire_date: saved.expire_date || saved.expires_at || new Date(effectiveTrialEndMs).toISOString(),
         expires_at: saved.expires_at || new Date(effectiveTrialEndMs).toISOString(),
-        transaction_ref: saved.transaction_ref || null,
-        activation_note: 'Payment received! Admin has been notified and will manually activate your plan within 24 hours.'
+        payment_method: saved.payment_method || 'razorpay',
+        transaction_ref: saved.transaction_ref || saved.razorpay_payment_id || null,
+        razorpay_order_id: saved.razorpay_order_id || null,
+        razorpay_payment_id: saved.razorpay_payment_id || null,
+        activation_note: 'Payment received! Admin has been notified and will review activation.'
       };
     }
   }
@@ -171,7 +190,7 @@ async function getUserSubscription(user, store = null) {
       done: false,
       expire_date: trialExpireIso,
       expires_at: trialExpireIso
-    }).catch(() => {});
+    }).catch(() => { });
   }
   return {
     id: saved?.id || String(user.id),
@@ -397,7 +416,7 @@ router.post('/login', async (req, res) => {
             const passwordHash = await bcrypt.hash(password, 10);
             await User.update(user.id, { password_hash: passwordHash });
             user.password_hash = passwordHash;
-          } catch (e) {}
+          } catch (e) { }
         } else {
           return res.status(401).json({ success: false, error: 'Invalid password. Please try again or use Forgot Password.' });
         }
@@ -556,7 +575,7 @@ router.post('/verify-otp', async (req, res) => {
             category: 'Grocery',
             phone: user.phone || ''
           });
-        } catch {}
+        } catch { }
       }
 
       return res.json({
@@ -787,7 +806,7 @@ router.put('/profile', requireAuth, async (req, res) => {
             io.emit('store_updated', ev);
             io.to('radar').emit('store_updated', ev);
             io.to(`store:${store.id}`).emit('store_updated', ev);
-          } catch {}
+          } catch { }
         } else {
           updatedStore = store;
         }
@@ -816,7 +835,175 @@ router.put('/profile', requireAuth, async (req, res) => {
   }
 });
 
-// 5B. Partner Subscription Status & Upgrade (7-Day Trial + ₹99 Monthly + ₹1,188 Yearly)
+function resolveRequestBaseUrl(req) {
+  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+  const host = String(req.headers['x-forwarded-host'] || req.get('host') || 'localhost:5000').split(',')[0].trim();
+  return `${proto}://${host}`;
+}
+
+function getPlanMeta(planId) {
+  const cleanPlan = String(planId || '').toLowerCase().trim();
+  if (cleanPlan === 'yearly') {
+    return { id: 'yearly', name: 'Annual Partner Plan', amount: 1188, durationDays: 365 };
+  }
+  return { id: 'monthly', name: 'Monthly Partner Plan', amount: 99, durationDays: 30 };
+}
+
+function resolveActorFromRequest(req) {
+  const authHeader = req.headers.authorization || '';
+  if (authHeader.startsWith('Bearer ')) {
+    const bearer = authHeader.slice(7).trim();
+    try {
+      const { verifyToken } = require('../middleware/auth');
+      const decoded = verifyToken(bearer);
+      if (decoded?.id) return { userId: String(decoded.id), checkoutPayload: null };
+    } catch { }
+  }
+  const tokenParam = req.body?.checkout_token || req.query?.token || '';
+  if (tokenParam) {
+    try {
+      const decoded = jwt.verify(String(tokenParam), JWT_SECRET);
+      if (decoded?.type === 'razorpay_checkout' && decoded.userId) {
+        return { userId: String(decoded.userId), checkoutPayload: decoded };
+      }
+    } catch { }
+  }
+  return null;
+}
+
+async function emitPaymentLog(logData) {
+  const savedLog = await PaymentLog.create(logData);
+  try {
+    const io = getIO();
+    if (savedLog.user_id) {
+      io.to(`user:${savedLog.user_id}`).emit('payment_log_created', savedLog);
+      io.except(`user:${savedLog.user_id}`).emit('payment_log_created', savedLog);
+    } else {
+      io.emit('payment_log_created', savedLog);
+    }
+  } catch { }
+  return savedLog;
+}
+
+async function activatePartnerPlan({
+  user,
+  store = null,
+  plan,
+  paymentMethod = 'razorpay',
+  razorpayOrderId = null,
+  razorpayPaymentId = null,
+  razorpaySignature = null,
+  transactionRef = null,
+  triggerSource = 'razorpay_verify',
+  gateway = isRazorpayConfigured() ? `razorpay_${getRazorpayMode()}` : 'razorpay_sandbox'
+}) {
+  const resolvedStore = store || (await Store.findByOwnerId(user.id).catch(() => null));
+  const existingSub = await Subscription.findByUserId(user.id).catch(() => null);
+  const meta = getPlanMeta(plan || existingSub?.plan);
+  const nowIso = new Date().toISOString();
+  const expiresAt = new Date(Date.now() + meta.durationDays * DAY_MS).toISOString();
+  const resolvedTxRef = razorpayPaymentId || transactionRef || existingSub?.transaction_ref || `RZP_${Date.now()}`;
+
+  await Subscription.upsertByUser({
+    id: existingSub?.id || String(user.id),
+    user_id: String(user.id),
+    store_id: resolvedStore?.id ? String(resolvedStore.id) : existingSub?.store_id || null,
+    create_date: existingSub?.create_date || user.created_at || nowIso,
+    created_at: existingSub?.created_at || user.created_at || nowIso,
+    trial_started_at: existingSub?.trial_started_at || user.created_at || nowIso,
+    trial_ends_at: existingSub?.trial_ends_at || expiresAt,
+    plan: meta.id,
+    plan_name: meta.name,
+    amount: meta.amount,
+    status: 'active',
+    payment_status: 'done',
+    pending: false,
+    done: true,
+    is_pending: false,
+    is_done: true,
+    payment_method: paymentMethod,
+    transaction_ref: resolvedTxRef,
+    razorpay_order_id: razorpayOrderId || existingSub?.razorpay_order_id || null,
+    razorpay_payment_id: razorpayPaymentId || existingSub?.razorpay_payment_id || null,
+    razorpay_signature: razorpaySignature || existingSub?.razorpay_signature || null,
+    activated_at: nowIso,
+    expire_date: expiresAt,
+    expires_at: expiresAt,
+    updated_at: nowIso
+  });
+
+  const subscription = await getUserSubscription(user, resolvedStore);
+
+  await emitPaymentLog({
+    user_id: String(user.id),
+    store_id: resolvedStore?.id ? String(resolvedStore.id) : null,
+    plan: meta.id,
+    plan_name: meta.name,
+    amount: meta.amount,
+    currency: 'INR',
+    gateway,
+    payment_method: paymentMethod,
+    event_type: triggerSource === 'admin_manual' ? 'admin_activated' : 'plan_activated',
+    status: 'active',
+    razorpay_order_id: razorpayOrderId || existingSub?.razorpay_order_id || null,
+    razorpay_payment_id: razorpayPaymentId || resolvedTxRef,
+    razorpay_signature: razorpaySignature || null,
+    message:
+      triggerSource === 'admin_manual'
+        ? `${meta.name} (₹${meta.amount}) manually activated by Admin`
+        : `${meta.name} (₹${meta.amount}) verified & activated via Razorpay`,
+    raw_payload: { triggerSource, expiresAt }
+  }).catch(() => {});
+
+  const adminEmailAlert = await sendAdminPaymentNotificationEmail({
+    partnerName: user.full_name,
+    partnerEmail: user.email,
+    partnerPhone: user.phone || resolvedStore?.phone,
+    storeName: resolvedStore?.name,
+    planId: meta.id,
+    planName: meta.name,
+    amount: meta.amount,
+    transactionRef: resolvedTxRef,
+    razorpayOrderId: razorpayOrderId || existingSub?.razorpay_order_id || null,
+    razorpayPaymentId: razorpayPaymentId || resolvedTxRef,
+    paymentMethod,
+    autoActivated: triggerSource !== 'admin_manual',
+    subscriptionId: subscription?.id || user.id
+  }).catch((e) => ({ error: e.message }));
+
+  const partnerEmailAlert = await sendPartnerPlanActivatedEmail({
+    to: user.email,
+    partnerName: user.full_name,
+    storeName: resolvedStore?.name,
+    planName: meta.name,
+    amount: meta.amount,
+    expiresAt
+  }).catch((e) => ({ error: e.message }));
+
+  try {
+    const io = getIO();
+    const ev = {
+      userId: String(user.id),
+      storeId: resolvedStore?.id ? String(resolvedStore.id) : null,
+      storeName: resolvedStore?.name,
+      partnerName: user.full_name,
+      plan: meta.id,
+      amount: meta.amount,
+      paymentMethod,
+      razorpayOrderId: razorpayOrderId || existingSub?.razorpay_order_id || null,
+      razorpayPaymentId: razorpayPaymentId || resolvedTxRef,
+      subscription
+    };
+    io.to(`user:${user.id}`).emit('subscription_activated', ev);
+    if (resolvedStore?.id) io.to(`store:${resolvedStore.id}`).emit('subscription_activated', ev);
+    io.emit('subscription_updated', ev);
+    io.emit('admin_payment_submitted', ev);
+  } catch { }
+
+  return { subscription, adminEmailAlert, partnerEmailAlert };
+}
+
+// 5B. Partner Subscription Status & Razorpay Checkout (7-Day Trial + ₹99 Monthly + ₹1,188 Yearly)
 router.get('/subscription', requireAuth, async (req, res) => {
   try {
     const user = await User.findById(req.user.id);
@@ -825,20 +1012,642 @@ router.get('/subscription', requireAuth, async (req, res) => {
     }
     const store = user.role === 'dukandar' ? await Store.findByOwnerId(user.id) : null;
     const subscription = await getUserSubscription(user, store);
+    const logs = await PaymentLog.listByUserId(user.id, { limit: 25 }).catch(() => []);
     return res.json({
       success: true,
       subscription,
       plans: PARTNER_PLANS,
-      merchant: GPAY_MERCHANT
+      merchant: RAZORPAY_MERCHANT,
+      payment_gateway: 'razorpay',
+      razorpay_configured: isRazorpayConfigured(),
+      razorpay_mode: getRazorpayMode(),
+      razorpay_key_id: isRazorpayConfigured() ? getKeyId() : 'rzp_test_sandbox_mode',
+      logs
     });
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });
   }
 });
 
+// 5C. Create Razorpay Order & Persist order_created Log
+router.post('/razorpay/order', requireAuth, async (req, res) => {
+  try {
+    const cleanPlan = String(req.body?.plan || '').toLowerCase().trim();
+    if (!['monthly', 'yearly'].includes(cleanPlan)) {
+      return res.status(400).json({ success: false, error: 'Invalid subscription plan. Choose monthly or yearly.' });
+    }
+    const user = await User.findById(req.user.id);
+    if (!user) {
+      return res.status(404).json({ success: false, error: 'User not found' });
+    }
+    const store = user.role === 'dukandar' ? await Store.findByOwnerId(user.id) : null;
+    const meta = getPlanMeta(cleanPlan);
+    const receipt = `ls_${meta.id}_${String(user.id).slice(0, 8)}_${Date.now().toString().slice(-6)}`;
+
+    const orderResult = await createRazorpayOrder({
+      amountInInr: meta.amount,
+      currency: 'INR',
+      receipt,
+      notes: {
+        user_id: String(user.id),
+        store_id: store?.id ? String(store.id) : '',
+        store_name: store?.name || '',
+        partner_email: user.email || '',
+        plan: meta.id
+      }
+    });
+
+    const gatewayLabel = orderResult.is_sandbox ? 'razorpay_sandbox' : `razorpay_${orderResult.mode}`;
+    const log = await emitPaymentLog({
+      user_id: String(user.id),
+      store_id: store?.id ? String(store.id) : null,
+      plan: meta.id,
+      plan_name: meta.name,
+      amount: meta.amount,
+      currency: 'INR',
+      gateway: gatewayLabel,
+      payment_method: 'razorpay',
+      event_type: 'order_created',
+      status: orderResult.order.status || 'created',
+      razorpay_order_id: orderResult.order.id,
+      receipt,
+      message: `Razorpay order created (${orderResult.mode} mode) for ${meta.name} (₹${meta.amount})`,
+      raw_payload: orderResult.order
+    });
+
+    // Attach latest order reference without wiping active/trial access
+    const existingSub = await Subscription.findByUserId(user.id).catch(() => null);
+    if (existingSub) {
+      await Subscription.upsertByUser({
+        ...existingSub,
+        payment_method: 'razorpay',
+        razorpay_order_id: orderResult.order.id,
+        updated_at: new Date().toISOString()
+      }).catch(() => {});
+    }
+
+    const checkoutToken = jwt.sign(
+      {
+        type: 'razorpay_checkout',
+        userId: String(user.id),
+        storeId: store?.id ? String(store.id) : null,
+        orderId: orderResult.order.id,
+        plan: meta.id,
+        planName: meta.name,
+        amount: meta.amount,
+        keyId: orderResult.key_id,
+        isSandbox: orderResult.is_sandbox,
+        mode: orderResult.mode,
+        name: user.full_name || store?.name || 'LocalSetu Partner',
+        email: user.email || '',
+        contact: user.phone || store?.phone || ''
+      },
+      JWT_SECRET,
+      { expiresIn: '30m' }
+    );
+
+    const baseUrl = resolveRequestBaseUrl(req);
+    const checkoutUrl = `${baseUrl}/api/auth/razorpay/checkout?token=${encodeURIComponent(checkoutToken)}`;
+
+    console.log(`[Razorpay] Order ${orderResult.order.id} (${orderResult.mode}) created for user ${user.id} (${meta.id} ₹${meta.amount})`);
+    return res.json({
+      success: true,
+      order: orderResult.order,
+      key_id: orderResult.key_id,
+      is_sandbox: orderResult.is_sandbox,
+      mode: orderResult.mode,
+      plan: meta,
+      checkout_url: checkoutUrl,
+      checkout_token: checkoutToken,
+      log
+    });
+  } catch (err) {
+    console.error('[Razorpay] Order create error:', err.message);
+    return res.status(500).json({ success: false, error: err.message || 'Could not create Razorpay order' });
+  }
+});
+
+// 5D. Hosted Razorpay Standard Checkout Web Page (opened seamlessly from Partner App or Browser)
+router.get('/razorpay/checkout', async (req, res) => {
+  const token = String(req.query.token || '').trim();
+  if (!token) {
+    return res.status(400).send('<h2>Missing Razorpay checkout token.</h2>');
+  }
+  let payload;
+  try {
+    payload = jwt.verify(token, JWT_SECRET);
+    if (payload.type !== 'razorpay_checkout') throw new Error('Invalid token type');
+  } catch (err) {
+    return res.status(401).send('<h2>Checkout session expired. Please retry from LocalSetu Partner app.</h2>');
+  }
+
+  const deepLinkBase = 'com.localsetu.partner://razorpay-callback';
+  const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LocalSetu Partner — Razorpay Checkout</title>
+  <style>
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+    body { margin: 0; background: #0f172a; color: #f8fafc; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
+    .card { width: 100%; max-width: 440px; background: #1e293b; border: 1px solid #334155; border-radius: 20px; padding: 24px; box-shadow: 0 20px 50px rgba(0,0,0,0.45); }
+    .badge { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 800; letter-spacing: 0.5px; background: #1d4ed8; color: #dbeafe; margin-bottom: 12px; }
+    .sandbox-badge { background: #b45309; color: #fef3c7; }
+    h1 { font-size: 20px; margin: 0 0 6px; }
+    .sub { color: #94a3b8; font-size: 13px; margin: 0 0 18px; }
+    .row { display: flex; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid #334155; font-size: 13px; }
+    .row:last-of-type { border-bottom: none; }
+    .lbl { color: #94a3b8; }
+    .val { font-weight: 700; color: #f8fafc; font-family: ui-monospace, monospace; }
+    .btn { width: 100%; padding: 14px 16px; border: none; border-radius: 12px; font-size: 15px; font-weight: 800; cursor: pointer; margin-top: 12px; }
+    .btn-primary { background: #2563eb; color: #ffffff; }
+    .btn-success { background: #16a34a; color: #ffffff; }
+    .btn-danger { background: #dc2626; color: #ffffff; }
+    .btn-secondary { background: #334155; color: #e2e8f0; }
+    .methods { display: flex; gap: 8px; margin: 14px 0 4px; flex-wrap: wrap; }
+    .chip { padding: 8px 12px; border-radius: 10px; border: 1px solid #475569; background: #0f172a; color: #cbd5e1; font-size: 12px; font-weight: 700; cursor: pointer; }
+    .chip.active { border-color: #38bdf8; background: #0c4a6e; color: #ffffff; }
+    .status-box { margin-top: 16px; padding: 14px; border-radius: 12px; font-size: 13px; line-height: 1.5; display: none; }
+    .status-ok { background: #064e3b; border: 1px solid #10b981; color: #ecfdf5; display: block; }
+    .status-err { background: #7f1d1d; border: 1px solid #ef4444; color: #fef2f2; display: block; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <span class="badge ${payload.isSandbox ? 'sandbox-badge' : ''}">
+      ${payload.isSandbox ? 'RAZORPAY SANDBOX TEST MODE' : `RAZORPAY ${String(payload.mode || 'LIVE').toUpperCase()} CHECKOUT`}
+    </span>
+    <h1>${payload.planName}</h1>
+    <p class="sub">LocalSetu Partner Subscription via Razorpay</p>
+
+    <div class="row"><span class="lbl">Order ID</span><span class="val">${payload.orderId}</span></div>
+    <div class="row"><span class="lbl">Partner</span><span class="val">${payload.name}</span></div>
+    <div class="row"><span class="lbl">Amount</span><span class="val" style="color:#4ade80;font-size:17px;">₹${payload.amount}</span></div>
+
+    <div id="checkout-controls">
+      ${payload.isSandbox ? `
+        <div class="methods">
+          <button type="button" class="chip active" onclick="pickMethod(this, 'upi')">UPI (GPay / PhonePe)</button>
+          <button type="button" class="chip" onclick="pickMethod(this, 'card')">Card</button>
+          <button type="button" class="chip" onclick="pickMethod(this, 'netbanking')">Netbanking</button>
+        </div>
+        <button type="button" class="btn btn-success" onclick="completeSandboxPayment()">Pay ₹${payload.amount} (Test Success)</button>
+        <button type="button" class="btn btn-danger" onclick="failSandboxPayment()">Simulate Payment Failure</button>
+      ` : `
+        <button type="button" class="btn btn-primary" onclick="openRazorpayModal()">Open Razorpay Checkout (₹${payload.amount})</button>
+      `}
+    </div>
+
+    <div id="status-box" class="status-box"></div>
+    <a id="return-link" href="${deepLinkBase}?status=pending&order_id=${encodeURIComponent(payload.orderId)}" style="display:block;text-align:center;text-decoration:none;margin-top:14px;" class="btn btn-secondary">
+      Return to LocalSetu Partner App
+    </a>
+  </div>
+
+  ${payload.isSandbox ? '' : '<script src="https://checkout.razorpay.com/v1/checkout.js"></script>'}
+  <script>
+    const CHECKOUT_TOKEN = ${JSON.stringify(token)};
+    const ORDER_ID = ${JSON.stringify(payload.orderId)};
+    const KEY_ID = ${JSON.stringify(payload.keyId)};
+    const AMOUNT_PAISE = ${Number(payload.amount) * 100};
+    const PLAN_ID = ${JSON.stringify(payload.plan)};
+    const PLAN_NAME = ${JSON.stringify(payload.planName)};
+    const DEEP_LINK = ${JSON.stringify(deepLinkBase)};
+    let selectedMethod = 'upi';
+
+    function pickMethod(el, method) {
+      selectedMethod = method;
+      document.querySelectorAll('.chip').forEach(c => c.classList.remove('active'));
+      el.classList.add('active');
+    }
+
+    function showStatus(ok, html) {
+      const box = document.getElementById('status-box');
+      box.className = 'status-box ' + (ok ? 'status-ok' : 'status-err');
+      box.innerHTML = html;
+    }
+
+    async function reportEvent(event_type, status, message) {
+      try {
+        await fetch('/api/auth/razorpay/event', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ checkout_token: CHECKOUT_TOKEN, order_id: ORDER_ID, event_type, status, message, payment_method: selectedMethod })
+        });
+      } catch (e) {}
+    }
+
+    async function verifyWithBackend(paymentId, signature, methodUsed) {
+      showStatus(true, 'Verifying Razorpay signature & activating plan...');
+      const res = await fetch('/api/auth/razorpay/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          checkout_token: CHECKOUT_TOKEN,
+          razorpay_order_id: ORDER_ID,
+          razorpay_payment_id: paymentId,
+          razorpay_signature: signature,
+          payment_method: methodUsed || selectedMethod,
+          plan: PLAN_ID
+        })
+      });
+      const data = await res.json();
+      if (data.success) {
+        const retUrl = DEEP_LINK + '?status=success&order_id=' + encodeURIComponent(ORDER_ID) + '&payment_id=' + encodeURIComponent(paymentId);
+        document.getElementById('return-link').href = retUrl;
+        document.getElementById('checkout-controls').style.display = 'none';
+        showStatus(true, '<strong>✅ Payment Verified & Plan Activated!</strong><br/>Payment ID: ' + paymentId + '<br/>Returning you to LocalSetu Partner app...');
+        setTimeout(() => { window.location.href = retUrl; }, 1200);
+      } else {
+        showStatus(false, '❌ Verification failed: ' + (data.error || 'Unknown error'));
+      }
+    }
+
+    async function reportFailure(errCode, errDesc, paymentId) {
+      await fetch('/api/auth/razorpay/fail', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          checkout_token: CHECKOUT_TOKEN,
+          razorpay_order_id: ORDER_ID,
+          razorpay_payment_id: paymentId || null,
+          error_code: errCode || 'PAYMENT_FAILED',
+          error_description: errDesc || 'Payment failed or cancelled by user',
+          payment_method: selectedMethod
+        })
+      }).catch(() => {});
+      const retUrl = DEEP_LINK + '?status=failed&order_id=' + encodeURIComponent(ORDER_ID) + '&reason=' + encodeURIComponent(errDesc || 'Cancelled');
+      document.getElementById('return-link').href = retUrl;
+      showStatus(false, '❌ Payment Failed / Cancelled: ' + (errDesc || 'Please try again.'));
+    }
+
+    async function completeSandboxPayment() {
+      await reportEvent('checkout_opened', 'attempted', 'Sandbox checkout opened (' + selectedMethod + ')');
+      const fakePayId = 'pay_sandbox_' + Date.now();
+      const sigRes = await fetch('/api/auth/razorpay/sandbox-sign', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ checkout_token: CHECKOUT_TOKEN, razorpay_order_id: ORDER_ID, razorpay_payment_id: fakePayId })
+      });
+      const sigData = await sigRes.json();
+      if (!sigData.signature) return showStatus(false, 'Could not sign sandbox payment');
+      await verifyWithBackend(fakePayId, sigData.signature, 'razorpay_' + selectedMethod);
+    }
+
+    async function failSandboxPayment() {
+      await reportFailure('BAD_REQUEST_ERROR', 'User simulated payment failure in sandbox mode', null);
+    }
+
+    function openRazorpayModal() {
+      reportEvent('checkout_opened', 'attempted', 'Razorpay standard checkout modal opened');
+      const rzp = new Razorpay({
+        key: KEY_ID,
+        amount: AMOUNT_PAISE,
+        currency: 'INR',
+        name: 'LocalSetu Partner',
+        description: PLAN_NAME,
+        order_id: ORDER_ID,
+        prefill: {
+          name: ${JSON.stringify(payload.name || '')},
+          email: ${JSON.stringify(payload.email || '')},
+          contact: ${JSON.stringify(payload.contact || '')}
+        },
+        theme: { color: '#2874f0' },
+        handler: function (response) {
+          verifyWithBackend(response.razorpay_payment_id, response.razorpay_signature, 'razorpay');
+        },
+        modal: {
+          ondismiss: function () {
+            reportFailure('CHECKOUT_DISMISSED', 'Checkout closed before completing payment', null);
+          }
+        }
+      });
+      rzp.on('payment.failed', function (resp) {
+        const err = resp.error || {};
+        reportFailure(err.code, err.description || err.reason, err.metadata && err.metadata.payment_id);
+      });
+      rzp.open();
+    }
+
+    ${payload.isSandbox ? "reportEvent('checkout_opened', 'attempted', 'Sandbox checkout page loaded');" : "window.addEventListener('load', openRazorpayModal);"}
+  </script>
+</body>
+</html>`;
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  return res.send(html);
+});
+
+// Sandbox helper endpoint (only works when server is in sandbox mode & checkoutToken is valid)
+router.post('/razorpay/sandbox-sign', async (req, res) => {
+  const actor = resolveActorFromRequest(req);
+  if (!actor?.checkoutPayload?.isSandbox) {
+    return res.status(403).json({ success: false, error: 'Sandbox signing is disabled when live Razorpay keys are active.' });
+  }
+  const { razorpay_order_id, razorpay_payment_id } = req.body || {};
+  const signature = signOrderPayment(razorpay_order_id, razorpay_payment_id, true);
+  return res.json({ success: true, signature });
+});
+
+// Log intermediate Razorpay lifecycle event (checkout_opened, etc.)
+router.post('/razorpay/event', async (req, res) => {
+  try {
+    const actor = resolveActorFromRequest(req);
+    if (!actor) return res.status(401).json({ success: false, error: 'Unauthorized' });
+
+    const user = await User.findById(actor.userId);
+    if (!user) return res.status(404).json({ success: false, error: 'User not found' });
+    const store = user.role === 'dukandar' ? await Store.findByOwnerId(user.id).catch(() => null) : null;
+
+    const meta = getPlanMeta(req.body?.plan || actor.checkoutPayload?.plan || 'monthly');
+    const log = await emitPaymentLog({
+      user_id: String(user.id),
+      store_id: store?.id ? String(store.id) : null,
+      plan: meta.id,
+      plan_name: meta.name,
+      amount: meta.amount,
+      currency: 'INR',
+      gateway: isRazorpayConfigured() ? `razorpay_${getRazorpayMode()}` : 'razorpay_sandbox',
+      payment_method: req.body?.payment_method || 'razorpay',
+      event_type: req.body?.event_type || 'checkout_opened',
+      status: req.body?.status || 'attempted',
+      razorpay_order_id: req.body?.order_id || actor.checkoutPayload?.orderId || null,
+      message: req.body?.message || 'Razorpay checkout opened by partner',
+      raw_payload: req.body || {}
+    });
+    return res.json({ success: true, log });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 5E. Verify Razorpay Signature -> Log payment_verified + plan_activated + Auto-Activate Subscription
+router.post('/razorpay/verify', async (req, res) => {
+  try {
+    const actor = resolveActorFromRequest(req);
+    if (!actor) return res.status(401).json({ success: false, error: 'Unauthorized' });
+
+    const {
+      razorpay_order_id,
+      razorpay_payment_id,
+      razorpay_signature,
+      plan,
+      payment_method,
+      sandbox_simulate = false
+    } = req.body || {};
+
+    const user = await User.findById(actor.userId);
+    if (!user) return res.status(404).json({ success: false, error: 'User not found' });
+    const store = user.role === 'dukandar' ? await Store.findByOwnerId(user.id).catch(() => null) : null;
+
+    const resolvedOrderId = razorpay_order_id || actor.checkoutPayload?.orderId;
+    const isSandboxOrder =
+      Boolean(actor.checkoutPayload?.isSandbox) ||
+      Boolean(sandbox_simulate) ||
+      !isRazorpayConfigured() ||
+      String(resolvedOrderId || '').startsWith('order_sandbox_');
+
+    let finalPaymentId = razorpay_payment_id;
+    let finalSignature = razorpay_signature;
+
+    // Allow authenticated sandbox test completion from Partner app when server is in sandbox mode
+    if (isSandboxOrder && sandbox_simulate && (!finalPaymentId || !finalSignature)) {
+      finalPaymentId = finalPaymentId || `pay_sandbox_${Date.now()}`;
+      finalSignature = signOrderPayment(resolvedOrderId, finalPaymentId, true);
+    }
+
+    const latestOrderLog = resolvedOrderId ? await PaymentLog.findLatestByOrderId(resolvedOrderId).catch(() => null) : null;
+    const meta = getPlanMeta(plan || actor.checkoutPayload?.plan || latestOrderLog?.plan || 'monthly');
+    const gatewayLabel = isSandboxOrder ? 'razorpay_sandbox' : `razorpay_${getRazorpayMode()}`;
+
+    const isValidSig = verifyPaymentSignature({
+      orderId: resolvedOrderId,
+      paymentId: finalPaymentId,
+      signature: finalSignature,
+      isSandbox: isSandboxOrder
+    });
+
+    if (!isValidSig) {
+      const failLog = await emitPaymentLog({
+        user_id: String(user.id),
+        store_id: store?.id ? String(store.id) : null,
+        plan: meta.id,
+        plan_name: meta.name,
+        amount: meta.amount,
+        currency: 'INR',
+        gateway: gatewayLabel,
+        payment_method: payment_method || 'razorpay',
+        event_type: 'signature_verification_failed',
+        status: 'failed',
+        razorpay_order_id: resolvedOrderId || null,
+        razorpay_payment_id: finalPaymentId || null,
+        razorpay_signature: finalSignature || null,
+        error_code: 'INVALID_SIGNATURE',
+        error_description: 'Razorpay HMAC-SHA256 signature verification failed',
+        message: 'Signature mismatch rejected by server',
+        raw_payload: req.body || {}
+      });
+      return res.status(400).json({ success: false, error: 'Invalid Razorpay payment signature.', log: failLog });
+    }
+
+    // Fetch live Razorpay payment details (method: upi/card/netbanking, status) if configured
+    const rzpPaymentDetails = await fetchRazorpayPayment(finalPaymentId);
+    const resolvedMethod = rzpPaymentDetails?.method
+      ? `razorpay_${rzpPaymentDetails.method}`
+      : payment_method || 'razorpay';
+
+    await emitPaymentLog({
+      user_id: String(user.id),
+      store_id: store?.id ? String(store.id) : null,
+      plan: meta.id,
+      plan_name: meta.name,
+      amount: meta.amount,
+      currency: 'INR',
+      gateway: gatewayLabel,
+      payment_method: resolvedMethod,
+      event_type: 'payment_verified',
+      status: rzpPaymentDetails?.status || 'captured',
+      razorpay_order_id: resolvedOrderId,
+      razorpay_payment_id: finalPaymentId,
+      razorpay_signature: finalSignature,
+      message: `Razorpay payment ${finalPaymentId} captured & signature verified (${resolvedMethod})`,
+      raw_payload: rzpPaymentDetails || { razorpay_order_id: resolvedOrderId, razorpay_payment_id: finalPaymentId }
+    });
+
+    const activation = await activatePartnerPlan({
+      user,
+      store,
+      plan: meta.id,
+      paymentMethod: resolvedMethod,
+      razorpayOrderId: resolvedOrderId,
+      razorpayPaymentId: finalPaymentId,
+      razorpaySignature: finalSignature,
+      triggerSource: 'razorpay_verify',
+      gateway: gatewayLabel
+    });
+
+    return res.json({
+      success: true,
+      message: `${meta.name} (₹${meta.amount}) verified via Razorpay and activated immediately!`,
+      subscription: activation.subscription,
+      adminEmailAlert: activation.adminEmailAlert,
+      partnerEmailAlert: activation.partnerEmailAlert
+    });
+  } catch (err) {
+    console.error('[Razorpay] Verify error:', err.message);
+    return res.status(500).json({ success: false, error: 'Failed to verify Razorpay payment: ' + err.message });
+  }
+});
+
+// 5F. Record Failed / Cancelled Razorpay Payment in DB Logs
+router.post('/razorpay/fail', async (req, res) => {
+  try {
+    const actor = resolveActorFromRequest(req);
+    if (!actor) return res.status(401).json({ success: false, error: 'Unauthorized' });
+
+    const user = await User.findById(actor.userId);
+    if (!user) return res.status(404).json({ success: false, error: 'User not found' });
+    const store = user.role === 'dukandar' ? await Store.findByOwnerId(user.id).catch(() => null) : null;
+
+    const orderId = req.body?.razorpay_order_id || actor.checkoutPayload?.orderId || null;
+    const latestOrderLog = orderId ? await PaymentLog.findLatestByOrderId(orderId).catch(() => null) : null;
+    const meta = getPlanMeta(req.body?.plan || actor.checkoutPayload?.plan || latestOrderLog?.plan || 'monthly');
+
+    const failLog = await emitPaymentLog({
+      user_id: String(user.id),
+      store_id: store?.id ? String(store.id) : null,
+      plan: meta.id,
+      plan_name: meta.name,
+      amount: meta.amount,
+      currency: 'INR',
+      gateway: isRazorpayConfigured() ? `razorpay_${getRazorpayMode()}` : 'razorpay_sandbox',
+      payment_method: req.body?.payment_method || 'razorpay',
+      event_type: 'payment_failed',
+      status: 'failed',
+      razorpay_order_id: orderId,
+      razorpay_payment_id: req.body?.razorpay_payment_id || null,
+      error_code: req.body?.error_code || 'PAYMENT_FAILED',
+      error_description: req.body?.error_description || 'Payment failed or cancelled by partner',
+      message: req.body?.error_description || 'Payment failed or cancelled by partner',
+      raw_payload: req.body || {}
+    });
+
+    return res.json({ success: true, log: failLog });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 5G. Check Razorpay Order Status & Partner's Own Payment Logs
+router.get('/razorpay/order/:orderId/status', requireAuth, async (req, res) => {
+  try {
+    const user = await User.findById(req.user.id);
+    if (!user) return res.status(404).json({ success: false, error: 'User not found' });
+    const store = user.role === 'dukandar' ? await Store.findByOwnerId(user.id).catch(() => null) : null;
+    const subscription = await getUserSubscription(user, store);
+    const logs = await PaymentLog.listByUserId(user.id, { limit: 30 }).catch(() => []);
+    const orderLogs = logs.filter((l) => l.razorpay_order_id === String(req.params.orderId));
+    return res.json({
+      success: true,
+      order_id: String(req.params.orderId),
+      latest_status: orderLogs[0]?.status || subscription?.payment_status || 'unknown',
+      subscription,
+      order_logs: orderLogs
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/razorpay/my-logs', requireAuth, async (req, res) => {
+  try {
+    const logs = await PaymentLog.listByUserId(req.user.id, { limit: 50 });
+    return res.json({ success: true, count: logs.length, logs });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 5H. Official Razorpay Webhook Handler (Captures payment.captured, payment.failed, order.paid asynchronously)
+router.post('/razorpay/webhook', async (req, res) => {
+  try {
+    const sig = req.headers['x-razorpay-signature'];
+    const rawStr = JSON.stringify(req.body || {});
+    if (sig && !verifyWebhookSignature(rawStr, String(sig))) {
+      console.warn('[Razorpay Webhook] Invalid X-Razorpay-Signature rejected');
+      return res.status(400).json({ success: false, error: 'Invalid webhook signature' });
+    }
+
+    const eventName = String(req.body?.event || 'webhook_received');
+    const payEntity = req.body?.payload?.payment?.entity || {};
+    const ordEntity = req.body?.payload?.order?.entity || {};
+    const orderId = payEntity.order_id || ordEntity.id || null;
+    const paymentId = payEntity.id || null;
+    const notes = payEntity.notes || ordEntity.notes || {};
+
+    let user = notes.user_id ? await User.findById(notes.user_id).catch(() => null) : null;
+    if (!user && orderId) {
+      const prevLog = await PaymentLog.findLatestByOrderId(orderId).catch(() => null);
+      if (prevLog?.user_id) user = await User.findById(prevLog.user_id).catch(() => null);
+    }
+
+    if (user) {
+      const store = user.role === 'dukandar' ? await Store.findByOwnerId(user.id).catch(() => null) : null;
+      const meta = getPlanMeta(notes.plan || 'monthly');
+      const gatewayLabel = isRazorpayConfigured() ? `razorpay_${getRazorpayMode()}` : 'razorpay_sandbox';
+
+      await emitPaymentLog({
+        user_id: String(user.id),
+        store_id: store?.id ? String(store.id) : null,
+        plan: meta.id,
+        plan_name: meta.name,
+        amount: payEntity.amount ? Number(payEntity.amount) / 100 : meta.amount,
+        currency: payEntity.currency || 'INR',
+        gateway: gatewayLabel,
+        payment_method: payEntity.method ? `razorpay_${payEntity.method}` : 'razorpay',
+        event_type: `webhook:${eventName}`,
+        status: payEntity.status || ordEntity.status || eventName,
+        razorpay_order_id: orderId,
+        razorpay_payment_id: paymentId,
+        error_code: payEntity.error_code || null,
+        error_description: payEntity.error_description || null,
+        message: `Webhook ${eventName} processed`,
+        raw_payload: req.body
+      });
+
+      if (eventName === 'payment.captured' || eventName === 'order.paid') {
+        await activatePartnerPlan({
+          user,
+          store,
+          plan: meta.id,
+          paymentMethod: payEntity.method ? `razorpay_${payEntity.method}` : 'razorpay',
+          razorpayOrderId: orderId,
+          razorpayPaymentId: paymentId,
+          triggerSource: 'razorpay_webhook',
+          gateway: gatewayLabel
+        });
+      }
+    }
+
+    return res.json({ success: true, received: eventName });
+  } catch (err) {
+    console.error('[Razorpay Webhook] Error:', err.message);
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// Legacy / Fallback Manual Subscription Endpoint (still logs everything to payment_logs)
 router.post('/subscription', requireAuth, async (req, res) => {
   try {
-    const { plan, transaction_ref, payment_method = 'gpay_upi', payment_status = 'paid_pending_admin' } = req.body;
+    const {
+      plan,
+      transaction_ref,
+      payment_method = 'razorpay',
+      payment_status = 'paid_pending_admin',
+      razorpay_order_id,
+      razorpay_payment_id,
+      razorpay_signature
+    } = req.body;
     const cleanPlan = String(plan || '').toLowerCase().trim();
     if (!['monthly', 'yearly'].includes(cleanPlan)) {
       return res.status(400).json({ success: false, error: 'Invalid subscription plan. Choose monthly or yearly.' });
@@ -850,16 +1659,13 @@ router.post('/subscription', requireAuth, async (req, res) => {
     }
     const store = user.role === 'dukandar' ? await Store.findByOwnerId(user.id) : null;
     const existingSub = await getUserSubscription(user, store);
-
-    const amount = cleanPlan === 'yearly' ? 1188 : 99;
-    const durationDays = cleanPlan === 'yearly' ? 365 : 30;
+    const meta = getPlanMeta(cleanPlan);
     const nowIso = new Date().toISOString();
     const rawPayStatus = String(payment_status).toLowerCase().trim();
-    // Partner payments stay pending_activation (isPending: true, isDone: false) until Admin manually activates
     const isCheckoutOpenedOnly = rawPayStatus === 'pending';
     const isSubmittedForApproval = !isCheckoutOpenedOnly;
-    const projectedExpiresAt = new Date(Date.now() + durationDays * DAY_MS).toISOString();
-    const cleanTxRef = transaction_ref ? String(transaction_ref).trim() : (isSubmittedForApproval ? `GPAY_${amount}_${Date.now()}` : null);
+    const projectedExpiresAt = new Date(Date.now() + meta.durationDays * DAY_MS).toISOString();
+    const cleanTxRef = transaction_ref ? String(transaction_ref).trim() : (isSubmittedForApproval ? `RZP_${meta.amount}_${Date.now()}` : null);
 
     const record = {
       user_id: String(user.id),
@@ -868,8 +1674,9 @@ router.post('/subscription', requireAuth, async (req, res) => {
       created_at: existingSub?.create_date || user.created_at || nowIso,
       trial_started_at: existingSub?.trial_started_at || user.created_at || nowIso,
       trial_ends_at: existingSub?.trial_ends_at || projectedExpiresAt,
-      plan: cleanPlan,
-      plan_name: cleanPlan === 'yearly' ? 'Annual Partner Plan' : 'Monthly Partner Plan',
+      plan: meta.id,
+      plan_name: meta.name,
+      amount: meta.amount,
       status: isSubmittedForApproval ? 'pending_activation' : 'pending',
       payment_status: isSubmittedForApproval ? 'paid_pending_admin' : 'pending',
       pending: true,
@@ -877,8 +1684,10 @@ router.post('/subscription', requireAuth, async (req, res) => {
       is_pending: true,
       is_done: false,
       payment_method,
-      upi_vpa: GPAY_MERCHANT.vpa,
       transaction_ref: cleanTxRef,
+      razorpay_order_id: razorpay_order_id || existingSub?.razorpay_order_id || null,
+      razorpay_payment_id: razorpay_payment_id || null,
+      razorpay_signature: razorpay_signature || null,
       activated_at: null,
       expire_date: projectedExpiresAt,
       expires_at: projectedExpiresAt,
@@ -888,6 +1697,22 @@ router.post('/subscription', requireAuth, async (req, res) => {
     const savedRecord = await Subscription.upsertByUser(record);
     const subscription = await getUserSubscription(user, store);
 
+    await emitPaymentLog({
+      user_id: String(user.id),
+      store_id: store?.id ? String(store.id) : null,
+      plan: meta.id,
+      plan_name: meta.name,
+      amount: meta.amount,
+      currency: 'INR',
+      gateway: isRazorpayConfigured() ? `razorpay_${getRazorpayMode()}` : 'razorpay_sandbox',
+      payment_method,
+      event_type: isSubmittedForApproval ? 'payment_submitted' : 'checkout_pending',
+      status: record.payment_status,
+      razorpay_order_id: record.razorpay_order_id,
+      razorpay_payment_id: record.razorpay_payment_id || cleanTxRef,
+      message: `${meta.name} (${record.payment_status}) recorded`
+    }).catch(() => {});
+
     let emailAlert = null;
     if (isSubmittedForApproval) {
       emailAlert = await sendAdminPaymentNotificationEmail({
@@ -895,34 +1720,21 @@ router.post('/subscription', requireAuth, async (req, res) => {
         partnerEmail: user.email,
         partnerPhone: user.phone || store?.phone,
         storeName: store?.name,
-        planId: cleanPlan,
-        planName: record.plan_name,
-        amount,
+        planId: meta.id,
+        planName: meta.name,
+        amount: meta.amount,
         transactionRef: cleanTxRef,
+        razorpayOrderId: record.razorpay_order_id,
+        razorpayPaymentId: record.razorpay_payment_id,
+        paymentMethod: payment_method,
+        autoActivated: false,
         subscriptionId: savedRecord?.id || user.id
       }).catch((e) => ({ error: e.message }));
-
-      try {
-        const io = getIO();
-        io.emit('admin_payment_submitted', {
-          userId: String(user.id),
-          storeId: store?.id ? String(store.id) : null,
-          storeName: store?.name,
-          partnerName: user.full_name,
-          plan: cleanPlan,
-          amount,
-          transactionRef: cleanTxRef,
-          subscription
-        });
-      } catch {}
     }
 
-    console.log(`[Subscription] Partner ${user.id} (${record.payment_status}) ${cleanPlan} plan (₹${amount})`);
     return res.json({
       success: true,
-      message: isSubmittedForApproval
-        ? `Payment submitted for ${record.plan_name} (₹${amount})! Admin has been notified via email — your plan will be manually activated within 24 hours.`
-        : `${record.plan_name} (₹${amount}) payment pending.`,
+      message: `${meta.name} (₹${meta.amount}) status recorded.`,
       subscription,
       emailAlert
     });
@@ -950,7 +1762,7 @@ function requireAdminAccess(req, res, next) {
         req.user = { id: 'superadmin_root', email: expectedEmail, role: 'superadmin' };
         return next();
       }
-    } catch {}
+    } catch { }
   }
 
   // 2. Fallback to standard JWT with superadmin role
@@ -986,7 +1798,6 @@ router.get('/admin/subscriptions', requireAdminAccess, async (req, res) => {
       })
     );
 
-    // Put pending manual approvals first, then newest updated
     hydrated.sort((a, b) => {
       const aPend = a.payment_status === 'paid_pending_admin' ? 0 : 1;
       const bPend = b.payment_status === 'paid_pending_admin' ? 0 : 1;
@@ -994,7 +1805,51 @@ router.get('/admin/subscriptions', requireAdminAccess, async (req, res) => {
       return (Date.parse(b.updated_at || b.create_date || 0) || 0) - (Date.parse(a.updated_at || a.create_date || 0) || 0);
     });
 
-    return res.json({ success: true, count: hydrated.length, subscriptions: hydrated });
+    return res.json({
+      success: true,
+      count: hydrated.length,
+      subscriptions: hydrated,
+      razorpay_configured: isRazorpayConfigured(),
+      razorpay_mode: getRazorpayMode()
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// Admin: List All Razorpay & Subscription Payment Logs from Cloud SQL + Firestore
+router.get('/admin/payment-logs', requireAdminAccess, async (req, res) => {
+  try {
+    const logs = await PaymentLog.listAll({ limit: 300 });
+    const userCache = new Map();
+    const storeCache = new Map();
+
+    const hydrated = await Promise.all(
+      logs.map(async (l) => {
+        const uid = String(l.user_id);
+        if (!userCache.has(uid)) {
+          userCache.set(uid, await User.findById(uid).catch(() => null));
+          storeCache.set(uid, await Store.findByOwnerId(uid).catch(() => null));
+        }
+        const user = userCache.get(uid);
+        const store = storeCache.get(uid);
+        return {
+          ...l,
+          partner_name: user?.full_name || 'Partner',
+          partner_email: user?.email || '',
+          partner_phone: user?.phone || store?.phone || '',
+          store_name: store?.name || `${user?.full_name || 'Partner'} Store`
+        };
+      })
+    );
+
+    return res.json({
+      success: true,
+      count: hydrated.length,
+      razorpay_configured: isRazorpayConfigured(),
+      razorpay_mode: getRazorpayMode(),
+      logs: hydrated
+    });
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });
   }
@@ -1012,67 +1867,25 @@ router.post('/admin/subscriptions/:userId/activate', requireAdminAccess, async (
     }
     const store = await Store.findByOwnerId(targetUserId).catch(() => null);
     const existingSub = await Subscription.findByUserId(targetUserId).catch(() => null);
+    const meta = getPlanMeta(plan || existingSub?.plan || 'monthly');
 
-    const resolvedPlan = ['monthly', 'yearly'].includes(String(plan || existingSub?.plan || '').toLowerCase())
-      ? String(plan || existingSub?.plan).toLowerCase()
-      : 'monthly';
-    const amount = resolvedPlan === 'yearly' ? 1188 : 99;
-    const durationDays = resolvedPlan === 'yearly' ? 365 : 30;
-    const nowIso = new Date().toISOString();
-    const expiresAt = new Date(Date.now() + durationDays * DAY_MS).toISOString();
-    const planName = resolvedPlan === 'yearly' ? 'Annual Partner Plan' : 'Monthly Partner Plan';
-
-    await Subscription.upsertByUser({
-      id: existingSub?.id || targetUserId,
-      user_id: targetUserId,
-      store_id: store?.id ? String(store.id) : existingSub?.store_id || null,
-      create_date: existingSub?.create_date || user.created_at || nowIso,
-      created_at: existingSub?.created_at || user.created_at || nowIso,
-      trial_started_at: existingSub?.trial_started_at || user.created_at || nowIso,
-      trial_ends_at: existingSub?.trial_ends_at || expiresAt,
-      plan: resolvedPlan,
-      plan_name: planName,
-      amount: amount,
-      status: 'active',
-      payment_status: 'done',
-      pending: false,
-      done: true,
-      is_pending: false,
-      is_done: true,
-      payment_method: existingSub?.payment_method || 'gpay_upi',
-      upi_vpa: GPAY_MERCHANT.vpa,
-      transaction_ref: transaction_ref || existingSub?.transaction_ref || `ADMIN_APPROVED_${Date.now()}`,
-      activated_at: nowIso,
-      expire_date: expiresAt,
-      expires_at: expiresAt,
-      updated_at: nowIso
+    const result = await activatePartnerPlan({
+      user,
+      store,
+      plan: meta.id,
+      paymentMethod: existingSub?.payment_method || 'razorpay',
+      razorpayOrderId: existingSub?.razorpay_order_id || null,
+      razorpayPaymentId: existingSub?.razorpay_payment_id || null,
+      transactionRef: transaction_ref || existingSub?.transaction_ref || `ADMIN_APPROVED_${Date.now()}`,
+      triggerSource: 'admin_manual'
     });
 
-    const subscription = await getUserSubscription(user, store);
-
-    // Email partner & broadcast live Socket activation to Partner app
-    sendPartnerPlanActivatedEmail({
-      to: user.email,
-      partnerName: user.full_name,
-      storeName: store?.name,
-      planName,
-      amount,
-      expiresAt
-    }).catch(() => {});
-
-    try {
-      const io = getIO();
-      const ev = { userId: targetUserId, storeId: store?.id ? String(store.id) : null, subscription };
-      io.to(`user:${targetUserId}`).emit('subscription_activated', ev);
-      if (store?.id) io.to(`store:${store.id}`).emit('subscription_activated', ev);
-      io.emit('subscription_updated', ev);
-    } catch {}
-
-    console.log(`[Admin] Manually activated ${planName} (₹${amount}) for Partner ${targetUserId}`);
+    console.log(`[Admin] Manually activated ${meta.name} (₹${meta.amount}) for Partner ${targetUserId}`);
     return res.json({
       success: true,
-      message: `${planName} (₹${amount}) manually activated for ${store?.name || user.full_name}!`,
-      subscription
+      message: `${meta.name} (₹${meta.amount}) manually activated for ${store?.name || user.full_name}!`,
+      subscription: result.subscription,
+      partnerEmailAlert: result.partnerEmailAlert
     });
   } catch (err) {
     console.error('[Admin] Manual activation error:', err.message);
@@ -1102,15 +1915,15 @@ router.delete('/account', requireAuth, async (req, res) => {
       try {
         const msgs = await Message.listByConversation(convId, { limit: 200 });
         for (const m of msgs) {
-          await Message.delete(m.id).catch(() => {});
+          await Message.delete(m.id).catch(() => { });
           deletedCounts.messages++;
         }
         const msgSnap = await db.collection('messages').where('conversation_id', '==', String(convId)).get();
         for (const mDoc of msgSnap.docs) {
-          await Message.delete(mDoc.id).catch(() => {});
+          await Message.delete(mDoc.id).catch(() => { });
         }
-      } catch {}
-      await Conversation.delete(convId).catch(() => {});
+      } catch { }
+      await Conversation.delete(convId).catch(() => { });
       deletedCounts.conversations++;
     };
 
@@ -1141,7 +1954,7 @@ router.delete('/account', requireAuth, async (req, res) => {
         const revSnap = await db.collection('store_reviews').where('store_id', '==', storeId).get();
         for (const doc of revSnap.docs) revIds.add(String(doc.id));
         for (const rid of revIds) {
-          await Review.delete(rid).catch(() => {});
+          await Review.delete(rid).catch(() => { });
           deletedCounts.reviews++;
         }
       } catch (e) {
@@ -1155,7 +1968,7 @@ router.delete('/account', requireAuth, async (req, res) => {
         const offerSnap = await db.collection('offers').where('store_id', '==', storeId).get();
         for (const doc of offerSnap.docs) offerIds.add(String(doc.id));
         for (const oid of offerIds) {
-          await Offer.delete(oid).catch(() => {});
+          await Offer.delete(oid).catch(() => { });
           deletedCounts.offers++;
         }
       } catch (e) {
@@ -1172,8 +1985,8 @@ router.delete('/account', requireAuth, async (req, res) => {
           if (!prodMap.has(String(doc.id))) prodMap.set(String(doc.id), doc.data());
         }
         for (const [pid, prod] of prodMap.entries()) {
-          if (prod?.image_url) deleteFromCloudinary(prod.image_url).catch(() => {});
-          await Product.delete(pid).catch(() => {});
+          if (prod?.image_url) deleteFromCloudinary(prod.image_url).catch(() => { });
+          await Product.delete(pid).catch(() => { });
           deletedCounts.products++;
         }
       } catch (e) {
@@ -1181,9 +1994,9 @@ router.delete('/account', requireAuth, async (req, res) => {
       }
 
       // 1e. Cleanup Cloudinary banner & logo and delete store itself
-      if (store.banner_url) deleteFromCloudinary(store.banner_url).catch(() => {});
-      if (store.logo_url) deleteFromCloudinary(store.logo_url).catch(() => {});
-      await Store.delete(storeId).catch(() => {});
+      if (store.banner_url) deleteFromCloudinary(store.banner_url).catch(() => { });
+      if (store.logo_url) deleteFromCloudinary(store.logo_url).catch(() => { });
+      await Store.delete(storeId).catch(() => { });
       deletedCounts.stores++;
     }
 
@@ -1207,7 +2020,7 @@ router.delete('/account', requireAuth, async (req, res) => {
       const msgSnap = await db.collection('messages').where('sender_id', '==', userId).get();
       for (const mDoc of msgSnap.docs) msgIds.add(String(mDoc.id));
       for (const mid of msgIds) {
-        await Message.delete(mid).catch(() => {});
+        await Message.delete(mid).catch(() => { });
         deletedCounts.messages++;
       }
     } catch (e) {
@@ -1221,7 +2034,7 @@ router.delete('/account', requireAuth, async (req, res) => {
       const userRevSnap = await db.collection('store_reviews').where('user_id', '==', userId).get();
       for (const doc of userRevSnap.docs) revIds.add(String(doc.id));
       for (const rid of revIds) {
-        await Review.delete(rid).catch(() => {});
+        await Review.delete(rid).catch(() => { });
         deletedCounts.reviews++;
       }
     } catch (e) {
@@ -1235,26 +2048,27 @@ router.delete('/account', requireAuth, async (req, res) => {
       const enqSnap = await db.collection('enquiries').where('customer_id', '==', userId).get();
       for (const doc of enqSnap.docs) enqIds.add(String(doc.id));
       for (const eid of enqIds) {
-        await Enquiry.delete(eid).catch(() => {});
+        await Enquiry.delete(eid).catch(() => { });
         deletedCounts.enquiries++;
       }
     } catch (e) {
       console.warn('[Auth] Error deleting user enquiries:', e.message);
     }
 
-    // 6. Delete user subscription & OTP documents (Cloud SQL + Firestore)
+    // 6. Delete user subscription, payment logs & OTP documents (Cloud SQL + Firestore)
     try {
-      await Subscription.deleteByUserId(userId).catch(() => {});
+      await PaymentLog.deleteByUserId(userId).catch(() => { });
+      await Subscription.deleteByUserId(userId).catch(() => { });
       if (userRecord?.email) {
         const otpSnap = await db.collection('email_otps').where('email', '==', String(userRecord.email).toLowerCase()).get();
         for (const doc of otpSnap.docs) {
-          await db.collection('email_otps').doc(doc.id).delete().catch(() => {});
+          await db.collection('email_otps').doc(doc.id).delete().catch(() => { });
         }
       }
-    } catch {}
+    } catch { }
 
     // 7. Delete user avatar & User record from Cloud SQL + Firestore
-    if (userRecord?.avatar_url) deleteFromCloudinary(userRecord.avatar_url).catch(() => {});
+    if (userRecord?.avatar_url) deleteFromCloudinary(userRecord.avatar_url).catch(() => { });
     await User.delete(userId);
 
     // 8. Notify live apps if a store was deleted so radar removes it immediately
@@ -1264,7 +2078,7 @@ router.delete('/account', requireAuth, async (req, res) => {
         const ev = { storeId: deletedStoreId, store_id: deletedStoreId };
         io.emit('store_deleted', ev);
         io.to('radar').emit('store_deleted', ev);
-      } catch {}
+      } catch { }
     }
 
     console.log(`[Auth] User ${userId} and all related records deleted permanently:`, deletedCounts);

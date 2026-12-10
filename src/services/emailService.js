@@ -394,6 +394,10 @@ async function sendAdminPaymentNotificationEmail({
   planName,
   amount,
   transactionRef,
+  razorpayOrderId,
+  razorpayPaymentId,
+  paymentMethod = 'razorpay',
+  autoActivated = true,
   subscriptionId
 }) {
   const adminEmail = (
@@ -402,9 +406,11 @@ async function sendAdminPaymentNotificationEmail({
     'parthchauhan417418@gmail.com'
   ).trim();
   const planCycle = planId === 'yearly' ? 'Annual (Yearly)' : 'Monthly';
-  const subject = `Payment Submitted: ${storeName || partnerName || 'Partner'} paid ₹${amount} (${planCycle}) — Activate Plan`;
+  const subject = autoActivated
+    ? `Razorpay Payment Verified & Activated: ${storeName || partnerName || 'Partner'} paid ₹${amount} (${planCycle})`
+    : `Payment Submitted: ${storeName || partnerName || 'Partner'} paid ₹${amount} (${planCycle}) — Review in Admin`;
   const text = [
-    `New LocalSetu Partner Subscription Payment Submitted`,
+    `LocalSetu Partner Subscription Payment Alert (Razorpay)`,
     ``,
     `Store: ${storeName || 'N/A'}`,
     `Owner / Customer: ${partnerName || 'N/A'}`,
@@ -412,22 +418,25 @@ async function sendAdminPaymentNotificationEmail({
     `Phone: ${partnerPhone || 'N/A'}`,
     `Plan: ${planName} (${planCycle})`,
     `Amount Paid: ₹${amount}`,
-    `Transaction / UTR Ref: ${transactionRef || 'N/A'}`,
+    `Gateway / Method: ${paymentMethod || 'razorpay'}`,
+    `Razorpay Order ID: ${razorpayOrderId || 'N/A'}`,
+    `Razorpay Payment ID: ${razorpayPaymentId || transactionRef || 'N/A'}`,
     `Subscription ID: ${subscriptionId || 'N/A'}`,
     ``,
-    `Status: Payment Submitted — Awaiting Manual Admin Activation (within 24 hrs promised to partner).`,
-    `Open the Superadmin Portal (/admin) to manually activate this partner's plan.`
+    autoActivated
+      ? `Status: Payment verified via Razorpay signature and Plan AUTO-ACTIVATED immediately. All statuses & logs are stored in payment_logs.`
+      : `Status: Payment Submitted — Awaiting Admin review in Superadmin Portal (/admin).`
   ].join('\n');
 
   const html = `
     <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 560px; margin: 0 auto; background: #f8fafc; padding: 24px; border-radius: 16px;">
-      <div style="background: #2874f0; padding: 20px 24px; border-radius: 12px 12px 0 0; color: #ffffff;">
-        <h2 style="margin: 0; font-size: 20px;">💳 LocalSetu Partner Payment Received</h2>
-        <p style="margin: 4px 0 0; font-size: 13px; opacity: 0.9;">Manual Activation Requested in Superadmin Portal</p>
+      <div style="background: ${autoActivated ? '#16a34a' : '#2874f0'}; padding: 20px 24px; border-radius: 12px 12px 0 0; color: #ffffff;">
+        <h2 style="margin: 0; font-size: 20px;">💳 Razorpay Partner Payment ${autoActivated ? 'Verified & Activated' : 'Received'}</h2>
+        <p style="margin: 4px 0 0; font-size: 13px; opacity: 0.9;">Logged in Firebase DB • Visible in Superadmin Portal</p>
       </div>
       <div style="background: #ffffff; padding: 24px; border-radius: 0 0 12px 12px; border: 1px solid #e2e8f0; border-top: none;">
         <p style="margin: 0 0 14px; font-size: 14px; color: #0f172a;">
-          A partner has completed a <strong>Google Pay UPI</strong> subscription payment and is awaiting manual plan activation:
+          A partner completed a <strong>Razorpay</strong> subscription payment:
         </p>
         <table style="width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 18px;">
           <tr><td style="padding: 8px; border-bottom: 1px solid #f1f5f9; color: #64748b;">Store Name</td><td style="padding: 8px; border-bottom: 1px solid #f1f5f9; font-weight: 700; color: #0f172a;">${storeName || 'N/A'}</td></tr>
@@ -435,10 +444,14 @@ async function sendAdminPaymentNotificationEmail({
           <tr><td style="padding: 8px; border-bottom: 1px solid #f1f5f9; color: #64748b;">Email & Phone</td><td style="padding: 8px; border-bottom: 1px solid #f1f5f9; color: #0f172a;">${partnerEmail || 'N/A'} • ${partnerPhone || 'N/A'}</td></tr>
           <tr><td style="padding: 8px; border-bottom: 1px solid #f1f5f9; color: #64748b;">Plan Selected</td><td style="padding: 8px; border-bottom: 1px solid #f1f5f9; font-weight: 800; color: #2874f0;">${planName} (${planCycle})</td></tr>
           <tr><td style="padding: 8px; border-bottom: 1px solid #f1f5f9; color: #64748b;">Amount Paid</td><td style="padding: 8px; border-bottom: 1px solid #f1f5f9; font-weight: 900; color: #16a34a;">₹${amount}</td></tr>
-          <tr><td style="padding: 8px; border-bottom: 1px solid #f1f5f9; color: #64748b;">UTR / Tx Ref</td><td style="padding: 8px; border-bottom: 1px solid #f1f5f9; font-family: monospace; color: #0f172a;">${transactionRef || 'N/A'}</td></tr>
+          <tr><td style="padding: 8px; border-bottom: 1px solid #f1f5f9; color: #64748b;">Method</td><td style="padding: 8px; border-bottom: 1px solid #f1f5f9; color: #0f172a;">${paymentMethod || 'razorpay'}</td></tr>
+          <tr><td style="padding: 8px; border-bottom: 1px solid #f1f5f9; color: #64748b;">Razorpay Order ID</td><td style="padding: 8px; border-bottom: 1px solid #f1f5f9; font-family: monospace; color: #0f172a;">${razorpayOrderId || 'N/A'}</td></tr>
+          <tr><td style="padding: 8px; border-bottom: 1px solid #f1f5f9; color: #64748b;">Razorpay Payment ID</td><td style="padding: 8px; border-bottom: 1px solid #f1f5f9; font-family: monospace; color: #0f172a;">${razorpayPaymentId || transactionRef || 'N/A'}</td></tr>
         </table>
-        <div style="background: #fffbeb; border: 1px solid #fde68a; border-radius: 10px; padding: 12px; font-size: 12.5px; color: #92400e;">
-          ⏳ Partner app displays: <strong>"Within 24 hours your plan will be active."</strong> Open Superadmin <code>/admin</code> and click <strong>Activate Plan</strong> to enable it immediately.
+        <div style="background: ${autoActivated ? '#ecfdf5' : '#fffbeb'}; border: 1px solid ${autoActivated ? '#a7f3d0' : '#fde68a'}; border-radius: 10px; padding: 12px; font-size: 12.5px; color: ${autoActivated ? '#065f46' : '#92400e'};">
+          ${autoActivated
+            ? '✅ Plan has been <strong>auto-activated</strong> upon verified Razorpay signature. Full event logs are visible in Superadmin <code>/admin</code>.'
+            : '⏳ Awaiting manual verification in Superadmin <code>/admin</code>.'}
         </div>
       </div>
     </div>

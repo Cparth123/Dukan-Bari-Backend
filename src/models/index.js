@@ -7,6 +7,7 @@ const EnquiryModel = require('./Enquiry');
 const OfferModel = require('./Offer');
 const ReviewModel = require('./Review');
 const SubscriptionModel = require('./Subscription');
+const PaymentLogModel = require('./PaymentLog');
 
 module.exports = {
   User: UserModel,
@@ -17,6 +18,7 @@ module.exports = {
   Enquiry: EnquiryModel,
   Offer: OfferModel,
   Review: ReviewModel,
-  Subscription: SubscriptionModel
+  Subscription: SubscriptionModel,
+  PaymentLog: PaymentLogModel
 };
 

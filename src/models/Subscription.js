@@ -53,8 +53,11 @@ class SubscriptionModel {
       is_pending: isPending,
       is_done: isDone,
       payment_method: data.payment_method || data.paymentMethod || null,
-      upi_vpa: data.upi_vpa || 'parthchauhan417418@okaxis',
+      upi_vpa: data.upi_vpa || null,
       transaction_ref: data.transaction_ref || data.transactionRef || null,
+      razorpay_order_id: data.razorpay_order_id || data.razorpayOrderId || null,
+      razorpay_payment_id: data.razorpay_payment_id || data.razorpayPaymentId || null,
+      razorpay_signature: data.razorpay_signature || data.razorpaySignature || null,
       create_date: createDate,
       created_at: createDate,
       trial_started_at: trialStart,
@@ -83,6 +86,9 @@ class SubscriptionModel {
       is_done: Boolean(s.isDone),
       payment_method: s.paymentMethod || cached.payment_method || null,
       transaction_ref: s.transactionRef || cached.transaction_ref || null,
+      razorpay_order_id: s.razorpayOrderId || cached.razorpay_order_id || null,
+      razorpay_payment_id: s.razorpayPaymentId || cached.razorpay_payment_id || null,
+      razorpay_signature: s.razorpaySignature || cached.razorpay_signature || null,
       create_date: s.createdAt,
       created_at: s.createdAt,
       trial_started_at: s.trialStartedAt,
@@ -115,6 +121,9 @@ class SubscriptionModel {
             isDone
             paymentMethod
             transactionRef
+            razorpayOrderId
+            razorpayPaymentId
+            razorpaySignature
             trialStartedAt
             trialEndsAt
             activatedAt
@@ -182,6 +191,9 @@ class SubscriptionModel {
             isDone: sub.is_done,
             paymentMethod: sub.payment_method,
             transactionRef: sub.transaction_ref,
+            razorpayOrderId: sub.razorpay_order_id,
+            razorpayPaymentId: sub.razorpay_payment_id,
+            razorpaySignature: sub.razorpay_signature,
             activatedAt: sub.activated_at,
             expiresAt: sub.expires_at,
             updatedAt: sub.updated_at
@@ -202,6 +214,9 @@ class SubscriptionModel {
             $isDone: Boolean!
             $paymentMethod: String
             $transactionRef: String
+            $razorpayOrderId: String
+            $razorpayPaymentId: String
+            $razorpaySignature: String
             $trialStartedAt: Timestamp!
             $trialEndsAt: Timestamp!
             $activatedAt: Timestamp
@@ -220,6 +235,9 @@ class SubscriptionModel {
               isDone: $isDone
               paymentMethod: $paymentMethod
               transactionRef: $transactionRef
+              razorpayOrderId: $razorpayOrderId
+              razorpayPaymentId: $razorpayPaymentId
+              razorpaySignature: $razorpaySignature
               trialStartedAt: $trialStartedAt
               trialEndsAt: $trialEndsAt
               activatedAt: $activatedAt
@@ -240,6 +258,9 @@ class SubscriptionModel {
           isDone: sub.is_done,
           paymentMethod: sub.payment_method,
           transactionRef: sub.transaction_ref,
+          razorpayOrderId: sub.razorpay_order_id,
+          razorpayPaymentId: sub.razorpay_payment_id,
+          razorpaySignature: sub.razorpay_signature,
           trialStartedAt: sub.trial_started_at,
           trialEndsAt: sub.trial_ends_at,
           activatedAt: sub.activated_at,
@@ -273,6 +294,9 @@ class SubscriptionModel {
             isDone
             paymentMethod
             transactionRef
+            razorpayOrderId
+            razorpayPaymentId
+            razorpaySignature
             trialStartedAt
             trialEndsAt
             activatedAt
