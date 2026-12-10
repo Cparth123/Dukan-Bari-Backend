@@ -953,7 +953,7 @@ async function activatePartnerPlan({
         ? `${meta.name} (₹${meta.amount}) manually activated by Admin`
         : `${meta.name} (₹${meta.amount}) verified & activated via Razorpay`,
     raw_payload: { triggerSource, expiresAt }
-  }).catch(() => {});
+  }).catch(() => { });
 
   const adminEmailAlert = await sendAdminPaymentNotificationEmail({
     partnerName: user.full_name,
@@ -1083,7 +1083,7 @@ router.post('/razorpay/order', requireAuth, async (req, res) => {
         payment_method: 'razorpay',
         razorpay_order_id: orderResult.order.id,
         updated_at: new Date().toISOString()
-      }).catch(() => {});
+      }).catch(() => { });
     }
 
     const checkoutToken = jwt.sign(
@@ -1572,7 +1572,7 @@ router.get('/razorpay/my-logs', requireAuth, async (req, res) => {
 router.post('/razorpay/webhook', async (req, res) => {
   try {
     const sig = req.headers['x-razorpay-signature'];
-    const rawStr = JSON.stringify(req.body || {});
+    const rawStr = req.rawBody || JSON.stringify(req.body || {});
     if (sig && !verifyWebhookSignature(rawStr, String(sig))) {
       console.warn('[Razorpay Webhook] Invalid X-Razorpay-Signature rejected');
       return res.status(400).json({ success: false, error: 'Invalid webhook signature' });
@@ -1711,7 +1711,7 @@ router.post('/subscription', requireAuth, async (req, res) => {
       razorpay_order_id: record.razorpay_order_id,
       razorpay_payment_id: record.razorpay_payment_id || cleanTxRef,
       message: `${meta.name} (${record.payment_status}) recorded`
-    }).catch(() => {});
+    }).catch(() => { });
 
     let emailAlert = null;
     if (isSubmittedForApproval) {
