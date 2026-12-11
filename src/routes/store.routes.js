@@ -23,6 +23,20 @@ async function resolveOwnerIdForAdminCreate(req) {
   return allUsers[0]?.id ? String(allUsers[0].id) : String(req.user.id);
 }
 
+// Attach owner DP (avatar_url) to store objects
+async function attachOwnerAvatars(storesList) {
+  if (!Array.isArray(storesList) || storesList.length === 0) return storesList;
+  const users = await User.list({ limit: 400 }).catch(() => []);
+  const avatarMap = new Map();
+  for (const u of users) {
+    if (u?.id && u?.avatar_url) avatarMap.set(String(u.id), u.avatar_url);
+  }
+  return storesList.map((s) => ({
+    ...s,
+    owner_avatar: s.owner_avatar || avatarMap.get(String(s.owner_id)) || null
+  }));
+}
+
 // 1. Hyperlocal Store Discovery Radar
 router.get('/', optionalAuth, async (req, res) => {
   try {
@@ -30,7 +44,8 @@ router.get('/', optionalAuth, async (req, res) => {
 
     if (owner_id) {
       const store = await Store.findByOwnerId(owner_id);
-      return res.json({ success: true, count: store ? 1 : 0, stores: store ? [store] : [] });
+      const list = store ? await attachOwnerAvatars([store]) : [];
+      return res.json({ success: true, count: list.length, stores: list });
     }
 
     if (lat && lng) {
@@ -40,14 +55,16 @@ router.get('/', optionalAuth, async (req, res) => {
         radiusKm: parseFloat(radius),
         category
       });
-      return res.json({ success: true, count: stores.length, stores });
+      const hydrated = await attachOwnerAvatars(stores);
+      return res.json({ success: true, count: hydrated.length, stores: hydrated });
     }
 
     const stores = await Store.list({
       category,
       is_live_open: is_live_open !== undefined ? is_live_open === 'true' : undefined
     });
-    return res.json({ success: true, count: stores.length, stores });
+    const hydrated = await attachOwnerAvatars(stores);
+    return res.json({ success: true, count: hydrated.length, stores: hydrated });
   } catch (err) {
     console.error('[Store] List error:', err.message);
     return res.status(500).json({ success: false, error: err.message });
@@ -62,13 +79,27 @@ router.get('/:id', async (req, res) => {
       return res.status(404).json({ success: false, error: 'Store not found' });
     }
 
-    const products = await Product.listByStore(store.id);
-    const reviews = await Review.listByStore(store.id);
+    const includeModerated = req.query.include_moderated === 'true';
+    const products = await Product.listByStore(store.id, { includeModerated });
+    const rawReviews = await Review.listByStore(store.id);
+    const uniqueReviewerIds = [...new Set(rawReviews.map((r) => String(r.user_id)).filter(Boolean))];
+    const reviewerUsers = await Promise.all(uniqueReviewerIds.map((uid) => User.findById(uid).catch(() => null)));
+    const reviewerMap = new Map();
+    for (const u of reviewerUsers) {
+      if (u?.id) reviewerMap.set(String(u.id), u.avatar_url || null);
+    }
+    const reviews = rawReviews.map((r) => ({
+      ...r,
+      user_avatar: r.user_avatar || reviewerMap.get(String(r.user_id)) || null
+    }));
+
+    const ownerUser = store.owner_id ? await User.findById(store.owner_id).catch(() => null) : null;
 
     return res.json({
       success: true,
       store: {
         ...store,
+        owner_avatar: store.owner_avatar || ownerUser?.avatar_url || null,
         products,
         reviews
       }

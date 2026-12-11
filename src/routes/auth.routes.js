@@ -2101,6 +2101,8 @@ router.get('/admin/users', requireAdminAccess, async (req, res) => {
           store_id: store?.id || null,
           store_name: store?.name || null,
           store_category: store?.category || null,
+          store_logo_url: store?.logo_url || null,
+          store_banner_url: store?.banner_url || null,
           is_live_open: store ? Boolean(store.is_live_open) : null,
           subscription_status: sub?.status || null,
           plan_name: sub?.plan_name || null
@@ -2315,6 +2317,212 @@ router.post('/admin/messages', requireAdminAccess, async (req, res) => {
   } catch (err) {
     console.error('[Admin] Direct message error:', err.message);
     return res.status(500).json({ success: false, error: 'Failed to send admin message: ' + err.message });
+  }
+});
+
+// Admin: List All Shopkeeper Product Listings across platform
+router.get('/admin/products', requireAdminAccess, async (req, res) => {
+  try {
+    const products = await Product.listAll({ limit: 500 });
+    const stores = await Store.list({ limit: 300, includeProducts: false }).catch(() => []);
+    const users = await User.list({ limit: 400 }).catch(() => []);
+
+    const storeMap = new Map();
+    for (const s of stores) {
+      if (s?.id) storeMap.set(String(s.id), s);
+    }
+    const userMap = new Map();
+    for (const u of users) {
+      if (u?.id) userMap.set(String(u.id), u);
+    }
+
+    const hydrated = products.map((p) => {
+      const store = p.store_id ? storeMap.get(String(p.store_id)) : null;
+      const owner = store?.owner_id ? userMap.get(String(store.owner_id)) : null;
+      return {
+        ...p,
+        moderation_status: p.moderation_status || 'active',
+        moderation_reason: p.moderation_reason || null,
+        warning_count: Number(p.warning_count || 0),
+        moderated_at: p.moderated_at || null,
+        store_name: store?.name || 'Local Store',
+        store_category: store?.category || '',
+        store_logo_url: store?.logo_url || null,
+        store_banner_url: store?.banner_url || null,
+        owner_id: store?.owner_id ? String(store.owner_id) : null,
+        owner_name: owner?.full_name || owner?.name || 'Shopkeeper',
+        owner_email: owner?.email || '',
+        owner_avatar: owner?.avatar_url || null
+      };
+    });
+
+    hydrated.sort((a, b) => (Date.parse(b.created_at || 0) || 0) - (Date.parse(a.created_at || 0) || 0));
+
+    return res.json({
+      success: true,
+      count: hydrated.length,
+      products: hydrated
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: 'Failed to load product listings: ' + err.message });
+  }
+});
+
+// Admin: Ban, Deactivate, Reactivate, or Send Warning for a Shopkeeper Product Listing
+router.post('/admin/products/:productId/moderate', requireAdminAccess, async (req, res) => {
+  try {
+    const productId = String(req.params.productId);
+    const { action = 'warn', reason } = req.body || {};
+    const normalizedAction = String(action).toLowerCase().trim();
+
+    if (!['ban', 'deactivate', 'activate', 'warn'].includes(normalizedAction)) {
+      return res.status(400).json({ success: false, error: 'Invalid moderation action' });
+    }
+
+    const product = await Product.findById(productId);
+    if (!product) {
+      return res.status(404).json({ success: false, error: 'Product listing not found' });
+    }
+
+    const nowIso = new Date().toISOString();
+    const cleanReason =
+      String(reason || '').trim() ||
+      (normalizedAction === 'ban'
+        ? 'Listing permanently banned by Admin for policy violation.'
+        : normalizedAction === 'deactivate'
+          ? 'Listing deactivated by Admin pending catalogue review.'
+          : normalizedAction === 'warn'
+            ? 'Official Admin Warning: Please verify pricing, image accuracy, and stock compliance.'
+            : '');
+
+    const currentWarnings = Number(product.warning_count || 0);
+    const updates = {
+      moderation_status:
+        normalizedAction === 'ban'
+          ? 'banned'
+          : normalizedAction === 'deactivate'
+            ? 'deactivated'
+            : normalizedAction === 'warn'
+              ? 'warned'
+              : 'active',
+      moderation_reason: normalizedAction === 'activate' ? null : cleanReason,
+      warning_count: normalizedAction === 'warn' ? currentWarnings + 1 : currentWarnings,
+      moderated_at: nowIso
+    };
+    if (normalizedAction === 'ban' || normalizedAction === 'deactivate') {
+      updates.in_stock = false;
+    }
+
+    const updated = await Product.update(productId, updates);
+    const store = product.store_id ? await Store.findById(product.store_id).catch(() => null) : null;
+    const owner = store?.owner_id ? await User.findById(store.owner_id).catch(() => null) : null;
+    const ownerId = owner?.id ? String(owner.id) : store?.owner_id ? String(store.owner_id) : null;
+    const storeId = store?.id ? String(store.id) : product.store_id ? String(product.store_id) : null;
+
+    // Notify Shopkeeper via Admin Message, Real-Time Socket, and Expo Push Notification
+    const subjectMap = {
+      ban: `Product Banned: ${product.name}`,
+      deactivate: `Product Deactivated: ${product.name}`,
+      warn: `Listing Warning #${updates.warning_count}: ${product.name}`,
+      activate: `Product Restored: ${product.name}`
+    };
+    const noticeSubject = subjectMap[normalizedAction];
+    const noticeText =
+      normalizedAction === 'activate'
+        ? `Your product listing "${product.name}" has been reactivated by Platform Admin and is visible on LocalSetu again.`
+        : `${noticeSubject} — ${cleanReason}`;
+
+    if (ownerId) {
+      const msgId = `adm_prod_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const msgRecord = {
+        id: msgId,
+        recipient_id: ownerId,
+        recipient_role: 'dukandar',
+        recipient_name: owner?.full_name || 'Shopkeeper',
+        recipient_email: owner?.email || '',
+        store_id: storeId,
+        store_name: store?.name || null,
+        product_id: productId,
+        subject: noticeSubject,
+        message: noticeText,
+        sender_name: 'Platform Superadmin',
+        sender_role: 'superadmin',
+        is_read: false,
+        created_at: nowIso
+      };
+      await db.collection('admin_messages').doc(msgId).set(msgRecord).catch(() => {});
+
+      try {
+        const { sendPushToUser } = require('../services/pushService');
+        sendPushToUser({
+          userId: ownerId,
+          title: noticeSubject,
+          body: noticeText,
+          data: { type: 'product_moderation', productId, action: normalizedAction }
+        }).catch(() => {});
+      } catch {}
+    }
+
+    try {
+      const io = getIO();
+      const modEvent = {
+        productId,
+        storeId,
+        store_id: storeId,
+        action: normalizedAction,
+        reason: cleanReason || null,
+        product: updated
+      };
+      if (storeId) {
+        io.to(`store:${storeId}`).emit('product_moderated', modEvent);
+        io.to(`store:${storeId}`).emit('product_updated', { storeId, store_id: storeId, product: updated });
+      }
+      if (ownerId) {
+        io.to(`user:${ownerId}`).emit('product_moderated', modEvent);
+        io.to(`user:${ownerId}`).emit('admin_direct_message', {
+          subject: noticeSubject,
+          message: noticeText,
+          created_at: nowIso
+        });
+      }
+      // Refresh Customer discovery lists when a product is banned/deactivated/restored
+      io.to('radar').emit('product_updated', { storeId, store_id: storeId, product: updated });
+    } catch {}
+
+    return res.json({
+      success: true,
+      message: `${noticeSubject} applied and Shopkeeper notified.`,
+      product: updated
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: 'Failed to moderate product: ' + err.message });
+  }
+});
+
+// Admin: Permanently Delete a Product Listing
+router.delete('/admin/products/:productId', requireAdminAccess, async (req, res) => {
+  try {
+    const productId = String(req.params.productId);
+    const product = await Product.findById(productId);
+    if (!product) {
+      return res.status(404).json({ success: false, error: 'Product listing not found' });
+    }
+    const img = product.image_url || product.imageUrl;
+    if (img) deleteFromCloudinary(img).catch(() => {});
+    const storeId = product.store_id ? String(product.store_id) : '';
+    await Product.delete(productId);
+
+    try {
+      const io = getIO();
+      const ev = { storeId, store_id: storeId, productId, id: productId };
+      io.emit('product_deleted', ev);
+      io.to('radar').emit('product_deleted', ev);
+      if (storeId) io.to(`store:${storeId}`).emit('product_deleted', ev);
+    } catch {}
+
+    return res.json({ success: true, message: `Product "${product.name}" deleted permanently.` });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
   }
 });
 

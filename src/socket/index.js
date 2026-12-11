@@ -37,6 +37,7 @@ async function resolveConversationTargets(conversationId, fallbackStoreId = null
     storeId: resolvedStoreId,
     ownerId: store?.owner_id ? String(store.owner_id) : null,
     storeName: store?.name || 'Local Store',
+    storeLogo: store?.logo_url || null,
     customerId: resolvedCustomerId,
     ts: Date.now()
   };
@@ -157,6 +158,8 @@ function initSocket(httpServer) {
           const enrichedMsg = {
             ...newMsg,
             sender_name: senderRole === 'customer' ? resolvedCustName : storeName,
+            sender_avatar: senderRole === 'customer' ? (customer?.avatar_url || null) : (targets.storeLogo || null),
+            customer_avatar: customer?.avatar_url || null,
             store_id: resolvedStoreId,
             store_name: storeName
           };
@@ -167,6 +170,7 @@ function initSocket(httpServer) {
             store_name: storeName,
             customer_id: resolvedCustomerId,
             customer_name: resolvedCustName,
+            customer_avatar: customer?.avatar_url || null,
             message: enrichedMsg
           };
 

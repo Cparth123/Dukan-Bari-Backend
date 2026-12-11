@@ -8,7 +8,8 @@ const { getIO } = require('../socket');
 // 1. List Products by Store
 router.get('/store/:storeId', async (req, res) => {
   try {
-    const products = await Product.listByStore(req.params.storeId);
+    const includeModerated = req.query.include_moderated === 'true';
+    const products = await Product.listByStore(req.params.storeId, { includeModerated });
     return res.json({ success: true, count: products.length, products });
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });

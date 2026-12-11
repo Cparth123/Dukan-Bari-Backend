@@ -124,6 +124,8 @@ router.post('/:id/messages', requireAuth, async (req, res) => {
       const enrichedMsg = {
         ...msg,
         sender_name: senderName,
+        sender_avatar: senderRole === 'customer' ? (customer?.avatar_url || null) : (store?.logo_url || null),
+        customer_avatar: customer?.avatar_url || null,
         store_id: conv ? String(conv.store_id) : null,
         store_name: storeName
       };
@@ -137,6 +139,7 @@ router.post('/:id/messages', requireAuth, async (req, res) => {
           store_name: storeName,
           customer_id: String(conv.customer_id),
           customer_name: customer?.full_name || 'Customer',
+          customer_avatar: customer?.avatar_url || null,
           message: enrichedMsg
         };
         io.to(`store:${conv.store_id}`).emit('new_message', enrichedMsg);

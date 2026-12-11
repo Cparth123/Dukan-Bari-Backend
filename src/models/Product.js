@@ -29,6 +29,10 @@ class ProductModel {
       is_in_stock: inStock,
       image_url: data.image_url || data.imageUrl || null,
       video_url: data.video_url || null,
+      moderation_status: data.moderation_status || data.moderationStatus || 'active',
+      moderation_reason: data.moderation_reason || data.moderationReason || null,
+      warning_count: Number(data.warning_count ?? data.warningCount ?? 0),
+      moderated_at: data.moderated_at || data.moderatedAt || null,
       created_at: data.created_at || data.createdAt || new Date().toISOString(),
       updated_at: new Date().toISOString()
     };
@@ -51,6 +55,10 @@ class ProductModel {
             category
             imageUrl
             inStock
+            moderationStatus
+            moderationReason
+            warningCount
+            moderatedAt
             createdAt
           }
         }
@@ -58,6 +66,8 @@ class ProductModel {
       const res = await executeDataConnect(q, { id: formattedId });
       if (res.data?.products && res.data.products.length > 0) {
         const p = res.data.products[0];
+        const cached = await db.collection(COLLECTION).doc(String(p.id)).get().catch(() => ({ exists: false }));
+        const cData = cached.exists ? cached.data() : {};
         return {
           id: p.id,
           store_id: p.storeId,
@@ -70,6 +80,10 @@ class ProductModel {
           image_url: p.imageUrl,
           in_stock: p.inStock,
           is_in_stock: p.inStock,
+          moderation_status: p.moderationStatus || cData.moderation_status || 'active',
+          moderation_reason: p.moderationReason || cData.moderation_reason || null,
+          warning_count: Number(p.warningCount ?? cData.warning_count ?? 0),
+          moderated_at: p.moderatedAt || cData.moderated_at || null,
           created_at: p.createdAt
         };
       }
@@ -81,7 +95,7 @@ class ProductModel {
     return doc.exists ? doc.data() : null;
   }
 
-  static async listByStore(storeId, { inStockOnly = false } = {}) {
+  static async listByStore(storeId, { inStockOnly = false, includeModerated = false } = {}) {
     if (!storeId) return [];
     const formattedStoreId = toUUID(storeId);
 
@@ -98,6 +112,10 @@ class ProductModel {
             category
             imageUrl
             inStock
+            moderationStatus
+            moderationReason
+            warningCount
+            moderatedAt
             createdAt
           }
         }
@@ -117,11 +135,18 @@ class ProductModel {
           image_url: p.imageUrl,
           in_stock: p.inStock,
           is_in_stock: p.inStock,
+          moderation_status: p.moderationStatus || 'active',
+          moderation_reason: p.moderationReason || null,
+          warning_count: Number(p.warningCount ?? 0),
+          moderated_at: p.moderatedAt || null,
           created_at: p.createdAt
         }));
 
         if (inStockOnly) {
           products = products.filter(p => p.in_stock);
+        }
+        if (!includeModerated) {
+          products = products.filter(p => p.moderation_status !== 'banned' && p.moderation_status !== 'deactivated');
         }
         return products;
       }
@@ -134,7 +159,11 @@ class ProductModel {
       query = query.where('in_stock', '==', true);
     }
     const snap = await query.get();
-    return snap.docs.map(d => d.data());
+    let list = snap.docs.map(d => d.data());
+    if (!includeModerated) {
+      list = list.filter(p => p.moderation_status !== 'banned' && p.moderation_status !== 'deactivated');
+    }
+    return list;
   }
 
   static async create(productData) {
@@ -211,6 +240,18 @@ class ProductModel {
       if (updates.in_stock !== undefined || updates.is_in_stock !== undefined) {
         dataPayload.inStock = Boolean(updates.in_stock !== undefined ? updates.in_stock : updates.is_in_stock);
       }
+      if (updates.moderation_status !== undefined) {
+        dataPayload.moderationStatus = String(updates.moderation_status || 'active');
+      }
+      if (updates.moderation_reason !== undefined) {
+        dataPayload.moderationReason = updates.moderation_reason ? String(updates.moderation_reason) : null;
+      }
+      if (updates.warning_count !== undefined) {
+        dataPayload.warningCount = Number(updates.warning_count) || 0;
+      }
+      if (updates.moderated_at !== undefined) {
+        dataPayload.moderatedAt = updates.moderated_at || null;
+      }
 
       if (Object.keys(dataPayload).length > 0) {
         const mutation = `
@@ -248,7 +289,7 @@ class ProductModel {
     return true;
   }
 
-  static async listAll({ limit = 100 } = {}) {
+  static async listAll({ limit = 200 } = {}) {
     try {
       const q = `
         query ListAllProducts {
@@ -262,6 +303,10 @@ class ProductModel {
             category
             imageUrl
             inStock
+            moderationStatus
+            moderationReason
+            warningCount
+            moderatedAt
             createdAt
           }
         }
@@ -281,6 +326,10 @@ class ProductModel {
           image_url: p.imageUrl,
           in_stock: p.inStock,
           is_in_stock: p.inStock,
+          moderation_status: p.moderationStatus || 'active',
+          moderation_reason: p.moderationReason || null,
+          warning_count: Number(p.warningCount ?? 0),
+          moderated_at: p.moderatedAt || null,
           created_at: p.createdAt
         }));
       }
@@ -293,8 +342,11 @@ class ProductModel {
 
   static async search(term, { limit = 50 } = {}) {
     const cleanTerm = String(term).toLowerCase().trim();
-    const all = await this.listAll({ limit: 100 });
-    return all.filter(p => (p.name || '').toLowerCase().includes(cleanTerm) || (p.description || '').toLowerCase().includes(cleanTerm)).slice(0, limit);
+    const all = await this.listAll({ limit: 200 });
+    return all
+      .filter(p => p.moderation_status !== 'banned' && p.moderation_status !== 'deactivated')
+      .filter(p => (p.name || '').toLowerCase().includes(cleanTerm) || (p.description || '').toLowerCase().includes(cleanTerm))
+      .slice(0, limit);
   }
 }
 

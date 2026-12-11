@@ -33,7 +33,8 @@
       "updated_at": "2026-11-30T12:24:31.491Z",
       "is_active": true,
       "deactivated_at": null,
-      "deactivation_reason": null
+      "deactivation_reason": null,
+      "account_status": "active"
     },
     "2947a45cc250488f9d33f72ace93a6c8": {
       "id": "2947a45cc250488f9d33f72ace93a6c8",
@@ -101,7 +102,8 @@
       "created_at": "2026-12-05T12:27:34.937531Z",
       "updated_at": "2026-12-05T12:27:34.816Z",
       "deactivated_at": null,
-      "deactivation_reason": null
+      "deactivation_reason": null,
+      "account_status": "active"
     },
     "b69ec302cd084b02a508e3f39835255d": {
       "id": "b69ec302cd084b02a508e3f39835255d",
@@ -119,7 +121,8 @@
       "created_at": "2026-12-10T10:27:00.583978Z",
       "is_active": true,
       "deactivated_at": null,
-      "deactivation_reason": null
+      "deactivation_reason": null,
+      "account_status": "active"
     },
     "72b29f74f48f4978879ab336a462a8ff": {
       "id": "72b29f74f48f4978879ab336a462a8ff",
@@ -137,7 +140,8 @@
       "created_at": "2026-12-05T11:48:21.000104Z",
       "is_active": true,
       "deactivated_at": null,
-      "deactivation_reason": null
+      "deactivation_reason": null,
+      "account_status": "active"
     },
     "69031032cbcb4aabbf5b5ed985c07a9c": {
       "id": "69031032cbcb4aabbf5b5ed985c07a9c",
@@ -152,11 +156,48 @@
       "longitude": null,
       "avatar_url": null,
       "password_hash": null,
-      "is_active": false,
-      "deactivated_at": "2026-12-11T08:53:02.615Z",
-      "deactivation_reason": "testing",
+      "is_active": true,
+      "deactivated_at": null,
+      "deactivation_reason": null,
       "created_at": "2026-12-10T10:27:25.772977Z",
-      "updated_at": "2026-12-11T08:53:02.615Z"
+      "updated_at": "2026-12-11T09:00:00.074Z"
+    },
+    "345f48b946464afc989488635f9f0ade": {
+      "id": "345f48b946464afc989488635f9f0ade",
+      "email": "xovipe8699@epaiy.com",
+      "phone": "987654322",
+      "phone_number": "987654322",
+      "full_name": "Rakesh gujju",
+      "name": "Rakesh gujju",
+      "role": "customer",
+      "address": "",
+      "latitude": null,
+      "longitude": null,
+      "avatar_url": "https://res.cloudinary.com/dc8jqw25b/image/upload/v1796471024/dukan-bari/avatars/odbpuohiuk80kqf5xclb.jpg",
+      "password_hash": null,
+      "is_active": false,
+      "deactivated_at": "2026-12-11T10:08:17.630Z",
+      "deactivation_reason": "some reason",
+      "created_at": "2026-12-05T11:39:39.494738Z",
+      "updated_at": "2026-12-11T10:08:17.631Z"
+    },
+    "ca9be7a8fb034e578dcee6175421f6d2": {
+      "id": "ca9be7a8fb034e578dcee6175421f6d2",
+      "email": "user1@exmple.com",
+      "phone": "8965231478",
+      "phone_number": "8965231478",
+      "full_name": "Mansi",
+      "name": "Mansi",
+      "role": "customer",
+      "address": "",
+      "latitude": null,
+      "longitude": null,
+      "avatar_url": null,
+      "password_hash": null,
+      "is_active": true,
+      "deactivated_at": null,
+      "deactivation_reason": null,
+      "created_at": "2026-12-11T09:40:48.482931Z"
     }
   },
   "stores": {
@@ -900,6 +941,87 @@
       "sender_role": "superadmin",
       "is_read": false,
       "created_at": "2026-12-11T08:51:57.642Z"
+    },
+    "adm_msg_1796984084249_dquv8h": {
+      "id": "adm_msg_1796984084249_dquv8h",
+      "recipient_id": "ca9be7a8fb034e578dcee6175421f6d2",
+      "recipient_role": "customer",
+      "recipient_name": "Mansi",
+      "recipient_email": "user1@exmple.com",
+      "store_id": null,
+      "store_name": null,
+      "subject": "Official Notice from LocalSetu Admin",
+      "message": "testing...",
+      "sender_name": "Platform Superadmin",
+      "sender_role": "superadmin",
+      "is_read": false,
+      "created_at": "2026-12-11T10:14:44.249Z"
+    }
+  },
+  "push_tokens": {
+    "594b5011adac4fc5a9dec0fb646679aa": {
+      "user_id": "594b5011adac4fc5a9dec0fb646679aa",
+      "push_token": "ExponentPushToken[verify-1796983777430]",
+      "platform": "android",
+      "app_type": "shopkeeper",
+      "updated_at": "2026-12-11T10:09:44.878Z",
+      "id": "594b5011adac4fc5a9dec0fb646679aa"
+    },
+    "23fa773f8e934addb5ae8f71c001b427": {
+      "user_id": "23fa773f8e934addb5ae8f71c001b427",
+      "push_token": "ExponentPushToken[verify-1796983842122]",
+      "platform": "android",
+      "app_type": "shopkeeper",
+      "updated_at": "2026-12-11T10:10:46.848Z",
+      "id": "23fa773f8e934addb5ae8f71c001b427"
+    },
+    "f88f1044e73a4d279a5bfa2b2a883348": {
+      "user_id": "f88f1044e73a4d279a5bfa2b2a883348",
+      "push_token": "ExponentPushToken[verify-1796983956629]",
+      "platform": "android",
+      "app_type": "shopkeeper",
+      "updated_at": "2026-12-11T10:12:45.375Z",
+      "id": "f88f1044e73a4d279a5bfa2b2a883348"
+    },
+    "48b60e0b957e42f08e807d584d856650": {
+      "user_id": "48b60e0b957e42f08e807d584d856650",
+      "push_token": "ExponentPushToken[verify-1796984077750]",
+      "platform": "android",
+      "app_type": "shopkeeper",
+      "updated_at": "2026-12-11T10:14:45.319Z",
+      "id": "48b60e0b957e42f08e807d584d856650"
+    },
+    "252dc4a6e7574b109356a7397e0fb49d": {
+      "user_id": "252dc4a6e7574b109356a7397e0fb49d",
+      "push_token": "ExponentPushToken[verify-1796984272864]",
+      "platform": "android",
+      "app_type": "shopkeeper",
+      "updated_at": "2026-12-11T10:18:00.951Z",
+      "id": "252dc4a6e7574b109356a7397e0fb49d"
+    },
+    "0bb1b04ac57a491d985271f364b9bd3e": {
+      "user_id": "0bb1b04ac57a491d985271f364b9bd3e",
+      "push_token": "ExponentPushToken[verify-1796984359897]",
+      "platform": "android",
+      "app_type": "shopkeeper",
+      "updated_at": "2026-12-11T10:19:28.202Z",
+      "id": "0bb1b04ac57a491d985271f364b9bd3e"
+    },
+    "f2ca061324f74f668f12287078280f98": {
+      "user_id": "f2ca061324f74f668f12287078280f98",
+      "push_token": "ExponentPushToken[verify-1796985834314]",
+      "platform": "android",
+      "app_type": "shopkeeper",
+      "updated_at": "2026-12-11T10:44:00.448Z",
+      "id": "f2ca061324f74f668f12287078280f98"
+    },
+    "69761d1137974725ba112414181d896a": {
+      "user_id": "69761d1137974725ba112414181d896a",
+      "push_token": "ExponentPushToken[verify-1796986846068]",
+      "platform": "android",
+      "app_type": "shopkeeper",
+      "updated_at": "2026-12-11T11:00:59.124Z",
+      "id": "69761d1137974725ba112414181d896a"
     }
   }
 }
