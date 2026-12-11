@@ -7,6 +7,7 @@ const cors = require('cors');
 // Internal Modules
 const { initSocket } = require('./socket');
 const { db, isMock } = require('./config/firebase');
+const { securityHeaders, globalApiLimiter, authStrictLimiter } = require('./middleware/security');
 
 // Route Handlers
 const authRoutes = require('./routes/auth.routes');
@@ -19,17 +20,33 @@ const reviewRoutes = require('./routes/review.routes');
 const uploadRoutes = require('./routes/upload.routes');
 
 const app = express();
+app.set('trust proxy', 1);
 const server = http.createServer(app);
 
 // 1. Initialize Socket.io
 const io = initSocket(server);
 
-// 2. Global Middleware
+// 2. Security & Global Middleware
+app.use(securityHeaders);
 app.use(cors({
   origin: '*',
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With']
 }));
+app.use('/api', globalApiLimiter);
+app.use(
+  [
+    '/api/auth/login',
+    '/api/auth/register',
+    '/api/auth/send-otp',
+    '/api/auth/verify-otp',
+    '/api/auth/forgot-password',
+    '/api/auth/reset-password',
+    '/api/auth/google',
+    '/api/auth/admin',
+  ],
+  authStrictLimiter
+);
 app.use(express.json({
   limit: '10mb',
   verify: (req, res, buf) => {

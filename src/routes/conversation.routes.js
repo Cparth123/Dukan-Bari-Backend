@@ -3,6 +3,7 @@ const router = express.Router();
 const { Conversation, Message, Store, User } = require('../models');
 const { requireAuth } = require('../middleware/auth');
 const { getIO } = require('../socket');
+const { sendPushToUser } = require('../services/pushService');
 
 // 1. List user's conversations
 router.get('/', requireAuth, async (req, res) => {
@@ -111,32 +112,88 @@ router.post('/:id/messages', requireAuth, async (req, res) => {
       senderRole: req.user.role
     });
 
-    // Broadcast over Socket.io
+    // Broadcast over Socket.io + Expo Push Notification API
     try {
       const io = getIO();
-      io.to(`conversation:${req.params.id}`).emit('new_message', msg);
       const conv = await Conversation.findById(req.params.id);
+      const store = conv ? await Store.findById(conv.store_id).catch(() => null) : null;
+      const customer = conv ? await User.findById(conv.customer_id).catch(() => null) : null;
+      const storeName = store?.name || 'Local Store';
+      const senderRole = req.user.role || 'customer';
+      const senderName = senderRole === 'customer' ? (customer?.full_name || req.user.full_name || 'Customer') : storeName;
+      const enrichedMsg = {
+        ...msg,
+        sender_name: senderName,
+        store_id: conv ? String(conv.store_id) : null,
+        store_name: storeName
+      };
+
+      io.to(`conversation:${req.params.id}`).emit('new_message', enrichedMsg);
+
       if (conv) {
-        const store = await Store.findById(conv.store_id).catch(() => null);
-        const storeName = store?.name || 'Local Store';
-        const enrichedMsg = { ...msg, store_id: String(conv.store_id), store_name: storeName };
-        io.to(`store:${conv.store_id}`).emit('chat_notification', {
+        const notifPayload = {
           conversation_id: req.params.id,
           store_id: String(conv.store_id),
           store_name: storeName,
+          customer_id: String(conv.customer_id),
+          customer_name: customer?.full_name || 'Customer',
           message: enrichedMsg
-        });
+        };
+        io.to(`store:${conv.store_id}`).emit('new_message', enrichedMsg);
+        io.to(`store:${conv.store_id}`).emit('chat_notification', notifPayload);
+        if (store?.owner_id) {
+          io.to(`user:${store.owner_id}`).emit('new_message', enrichedMsg);
+          io.to(`user:${store.owner_id}`).emit('chat_notification', notifPayload);
+        }
         io.to(`user:${conv.customer_id}`).emit('new_message', enrichedMsg);
-        io.to(`user:${conv.customer_id}`).emit('chat_notification', {
-          conversation_id: req.params.id,
-          store_id: String(conv.store_id),
-          store_name: storeName,
-          message: enrichedMsg
-        });
+        io.to(`user:${conv.customer_id}`).emit('chat_notification', notifPayload);
+
+        if (senderRole === 'customer' && store?.owner_id) {
+          sendPushToUser({
+            userId: String(store.owner_id),
+            title: `New Customer Message (${senderName})`,
+            body: text || 'Sent a counter enquiry',
+            data: { conversationId: req.params.id, storeId: String(conv.store_id), type: 'chat' }
+          }).catch(() => {});
+        } else if (senderRole === 'dukandar' && conv.customer_id) {
+          sendPushToUser({
+            userId: String(conv.customer_id),
+            title: `Reply from ${storeName}`,
+            body: text || 'Sent a counter reply',
+            data: { conversationId: req.params.id, storeId: String(conv.store_id), storeName, type: 'chat' }
+          }).catch(() => {});
+        }
       }
     } catch (e) { }
 
     return res.status(201).json({ success: true, message: msg });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 5. Mark Conversation Messages as Seen (REST + Socket broadcast)
+router.post('/:id/seen', requireAuth, async (req, res) => {
+  try {
+    const convId = String(req.params.id);
+    const seenAt = new Date().toISOString();
+    await Message.markConversationRead(convId, req.user.id).catch(() => {});
+    await Conversation.markAsRead(convId, req.user.role).catch(() => {});
+
+    try {
+      const io = getIO();
+      const payload = { conversation_id: convId, viewer_role: req.user.role, reader_id: req.user.id, seen_at: seenAt };
+      io.to(`conversation:${convId}`).emit('messages_seen', payload);
+      const conv = await Conversation.findById(convId);
+      if (conv) {
+        const store = await Store.findById(conv.store_id).catch(() => null);
+        if (conv.store_id) io.to(`store:${conv.store_id}`).emit('messages_seen', payload);
+        if (store?.owner_id) io.to(`user:${store.owner_id}`).emit('messages_seen', payload);
+        if (conv.customer_id) io.to(`user:${conv.customer_id}`).emit('messages_seen', payload);
+      }
+    } catch {}
+
+    return res.json({ success: true, seen_at: seenAt });
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });
   }

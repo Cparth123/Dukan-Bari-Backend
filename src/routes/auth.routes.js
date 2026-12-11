@@ -2136,6 +2136,7 @@ router.post('/admin/users/:userId/deactivate', requireAdminAccess, async (req, r
 
     await User.update(targetUserId, {
       is_active: false,
+      account_status: 'inactive',
       deactivated_at: nowIso,
       deactivation_reason: cleanReason
     });
@@ -2187,6 +2188,7 @@ router.post('/admin/users/:userId/activate', requireAdminAccess, async (req, res
 
     await User.update(targetUserId, {
       is_active: true,
+      account_status: 'active',
       deactivated_at: null,
       deactivation_reason: null
     });
@@ -2313,6 +2315,26 @@ router.post('/admin/messages', requireAdminAccess, async (req, res) => {
   } catch (err) {
     console.error('[Admin] Direct message error:', err.message);
     return res.status(500).json({ success: false, error: 'Failed to send admin message: ' + err.message });
+  }
+});
+
+// Register / Refresh Expo Push Token for Customer or Shopkeeper device
+router.post('/push-token', requireAuth, async (req, res) => {
+  try {
+    const { push_token, platform, app_type } = req.body || {};
+    if (!push_token) {
+      return res.status(400).json({ success: false, error: 'push_token is required' });
+    }
+    const { registerPushToken } = require('../services/pushService');
+    const saved = await registerPushToken({
+      userId: req.user.id,
+      pushToken: push_token,
+      platform: platform || 'android',
+      appType: app_type || (req.user.role === 'dukandar' ? 'shopkeeper' : 'customer'),
+    });
+    return res.json({ success: true, token: saved });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
   }
 });
 

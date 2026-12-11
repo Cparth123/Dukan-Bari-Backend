@@ -22,6 +22,7 @@ class UserModel {
       avatar_url: data.avatar_url || data.avatarUrl || null,
       password_hash: data.password_hash || null,
       is_active: data.is_active !== undefined ? Boolean(data.is_active) : true,
+      account_status: data.account_status || (data.is_active === false ? 'inactive' : 'active'),
       created_at: data.created_at || data.createdAt || new Date().toISOString(),
       updated_at: new Date().toISOString()
     };
@@ -42,6 +43,10 @@ class UserModel {
             phone
             role
             avatarUrl
+            isActive
+            accountStatus
+            deactivatedAt
+            deactivationReason
             createdAt
           }
         }
@@ -52,6 +57,13 @@ class UserModel {
         const u = res.data.users[0];
         const cached = await db.collection(COLLECTION).doc(String(id)).get();
         const cachedData = cached.exists ? cached.data() : {};
+        const resolvedActive = u.isActive !== undefined && u.isActive !== null
+          ? Boolean(u.isActive)
+          : u.accountStatus
+            ? String(u.accountStatus).toLowerCase() !== 'inactive'
+            : cachedData.is_active !== undefined
+              ? Boolean(cachedData.is_active)
+              : true;
 
         const userObj = {
           id: u.id,
@@ -66,9 +78,10 @@ class UserModel {
           longitude: cachedData.longitude !== undefined ? cachedData.longitude : null,
           avatar_url: u.avatarUrl,
           password_hash: cachedData.password_hash || null,
-          is_active: cachedData.is_active !== undefined ? Boolean(cachedData.is_active) : true,
-          deactivated_at: cachedData.deactivated_at || null,
-          deactivation_reason: cachedData.deactivation_reason || null,
+          is_active: resolvedActive,
+          account_status: u.accountStatus || (resolvedActive ? 'active' : 'inactive'),
+          deactivated_at: u.deactivatedAt || cachedData.deactivated_at || null,
+          deactivation_reason: u.deactivationReason || cachedData.deactivation_reason || null,
           created_at: u.createdAt
         };
         await db.collection(COLLECTION).doc(String(u.id)).set(userObj, { merge: true });
@@ -98,6 +111,10 @@ class UserModel {
             phone
             role
             avatarUrl
+            isActive
+            accountStatus
+            deactivatedAt
+            deactivationReason
             createdAt
           }
         }
@@ -108,6 +125,13 @@ class UserModel {
         const u = res.data.users[0];
         const cached = await db.collection(COLLECTION).doc(String(u.id)).get();
         const cachedData = cached.exists ? cached.data() : {};
+        const resolvedActive = u.isActive !== undefined && u.isActive !== null
+          ? Boolean(u.isActive)
+          : u.accountStatus
+            ? String(u.accountStatus).toLowerCase() !== 'inactive'
+            : cachedData.is_active !== undefined
+              ? Boolean(cachedData.is_active)
+              : true;
 
         const userObj = {
           id: u.id,
@@ -122,9 +146,10 @@ class UserModel {
           longitude: cachedData.longitude !== undefined ? cachedData.longitude : null,
           avatar_url: u.avatarUrl,
           password_hash: cachedData.password_hash || null,
-          is_active: cachedData.is_active !== undefined ? Boolean(cachedData.is_active) : true,
-          deactivated_at: cachedData.deactivated_at || null,
-          deactivation_reason: cachedData.deactivation_reason || null,
+          is_active: resolvedActive,
+          account_status: u.accountStatus || (resolvedActive ? 'active' : 'inactive'),
+          deactivated_at: u.deactivatedAt || cachedData.deactivated_at || null,
+          deactivation_reason: u.deactivationReason || cachedData.deactivation_reason || null,
           created_at: u.createdAt
         };
         await db.collection(COLLECTION).doc(String(u.id)).set(userObj, { merge: true });
@@ -166,6 +191,10 @@ class UserModel {
               phone
               role
               avatarUrl
+              isActive
+              accountStatus
+              deactivatedAt
+              deactivationReason
               createdAt
             }
           }
@@ -175,6 +204,13 @@ class UserModel {
           const u = res.data.users[0];
           const cached = await db.collection(COLLECTION).doc(String(u.id)).get();
           const cachedData = cached.exists ? cached.data() : {};
+          const resolvedActive = u.isActive !== undefined && u.isActive !== null
+            ? Boolean(u.isActive)
+            : u.accountStatus
+              ? String(u.accountStatus).toLowerCase() !== 'inactive'
+              : cachedData.is_active !== undefined
+                ? Boolean(cachedData.is_active)
+                : true;
 
           const userObj = {
             id: u.id,
@@ -189,9 +225,10 @@ class UserModel {
             longitude: cachedData.longitude !== undefined ? cachedData.longitude : null,
             avatar_url: u.avatarUrl,
             password_hash: cachedData.password_hash || null,
-            is_active: cachedData.is_active !== undefined ? Boolean(cachedData.is_active) : true,
-            deactivated_at: cachedData.deactivated_at || null,
-            deactivation_reason: cachedData.deactivation_reason || null,
+            is_active: resolvedActive,
+            account_status: u.accountStatus || (resolvedActive ? 'active' : 'inactive'),
+            deactivated_at: u.deactivatedAt || cachedData.deactivated_at || null,
+            deactivation_reason: u.deactivationReason || cachedData.deactivation_reason || null,
             created_at: u.createdAt
           };
           await db.collection(COLLECTION).doc(String(u.id)).set(userObj, { merge: true });
@@ -219,13 +256,15 @@ class UserModel {
     // 1. Commit to Firebase Data Connect (Cloud SQL PostgreSQL)
     try {
       const mutation = `
-        mutation CreateUser($fullName: String!, $email: String, $phone: String, $role: String!, $avatarUrl: String) {
+        mutation CreateUser($fullName: String!, $email: String, $phone: String, $role: String!, $avatarUrl: String, $isActive: Boolean, $accountStatus: String) {
           user_insert(data: {
             fullName: $fullName
             email: $email
             phone: $phone
             role: $role
             avatarUrl: $avatarUrl
+            isActive: $isActive
+            accountStatus: $accountStatus
           })
         }
       `;
@@ -234,7 +273,9 @@ class UserModel {
         email: user.email,
         phone: user.phone,
         role: user.role,
-        avatarUrl: user.avatar_url
+        avatarUrl: user.avatar_url,
+        isActive: user.is_active,
+        accountStatus: user.account_status
       });
       if (res.data?.user_insert?.id) {
         user.id = res.data.user_insert.id;
@@ -267,6 +308,15 @@ class UserModel {
       if (updates.phone || updates.phone_number) dataPayload.phone = updates.phone || updates.phone_number;
       if (updates.role) dataPayload.role = updates.role;
       if (updates.avatar_url || updates.avatarUrl) dataPayload.avatarUrl = updates.avatar_url || updates.avatarUrl;
+      if (updates.is_active !== undefined) {
+        dataPayload.isActive = Boolean(updates.is_active);
+        dataPayload.accountStatus = updates.account_status || (Boolean(updates.is_active) ? 'active' : 'inactive');
+      } else if (updates.account_status) {
+        dataPayload.accountStatus = String(updates.account_status);
+        dataPayload.isActive = String(updates.account_status).toLowerCase() !== 'inactive';
+      }
+      if (updates.deactivated_at !== undefined) dataPayload.deactivatedAt = updates.deactivated_at;
+      if (updates.deactivation_reason !== undefined) dataPayload.deactivationReason = updates.deactivation_reason;
 
       if (Object.keys(dataPayload).length > 0) {
         const mutation = `
@@ -299,6 +349,10 @@ class UserModel {
             phone
             role
             avatarUrl
+            isActive
+            accountStatus
+            deactivatedAt
+            deactivationReason
             createdAt
           }
         }
@@ -308,6 +362,13 @@ class UserModel {
         for (const u of res.data.users) {
           const cachedDoc = await db.collection(COLLECTION).doc(String(u.id)).get();
           const cached = cachedDoc.exists ? cachedDoc.data() : {};
+          const resolvedActive = u.isActive !== undefined && u.isActive !== null
+            ? Boolean(u.isActive)
+            : u.accountStatus
+              ? String(u.accountStatus).toLowerCase() !== 'inactive'
+              : cached.is_active !== undefined
+                ? Boolean(cached.is_active)
+                : true;
           byId.set(String(u.id), {
             ...cached,
             id: u.id,
@@ -316,9 +377,10 @@ class UserModel {
             full_name: u.fullName || cached.full_name || '',
             role: u.role || cached.role || 'customer',
             avatar_url: u.avatarUrl || cached.avatar_url || null,
-            is_active: cached.is_active !== undefined ? Boolean(cached.is_active) : true,
-            deactivated_at: cached.deactivated_at || null,
-            deactivation_reason: cached.deactivation_reason || null,
+            is_active: resolvedActive,
+            account_status: u.accountStatus || (resolvedActive ? 'active' : 'inactive'),
+            deactivated_at: u.deactivatedAt || cached.deactivated_at || null,
+            deactivation_reason: u.deactivationReason || cached.deactivation_reason || null,
             created_at: u.createdAt || cached.created_at || null
           });
         }

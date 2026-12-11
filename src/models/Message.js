@@ -157,23 +157,78 @@ class MessageModel {
   }
 
   static async markConversationRead(conversationId, readerId) {
-    const snap = await db.collection(COLLECTION)
-      .where('conversation_id', '==', String(conversationId))
-      .where('is_read', '==', false)
-      .get();
+    const convIdStr = String(conversationId);
+    const readerStr = readerId ? String(readerId) : '';
 
-    const batch = db.batch ? db.batch() : null;
-    for (const doc of snap.docs) {
-      const data = doc.data();
-      if (data.sender_id !== readerId) {
-        if (batch) {
-          batch.update(doc.ref, { is_read: true });
-        } else {
-          await doc.ref.update({ is_read: true });
+    // 1. Update Firestore / local persistent store
+    const updatedIds = new Set();
+    try {
+      const snap = await db.collection(COLLECTION)
+        .where('conversation_id', '==', convIdStr)
+        .where('is_read', '==', false)
+        .get();
+
+      const batch = db.batch ? db.batch() : null;
+      for (const doc of snap.docs) {
+        const data = doc.data();
+        if (String(data.sender_id) !== readerStr) {
+          const docId = String(data.id || doc.id);
+          updatedIds.add(docId);
+          if (batch && doc.ref) {
+            batch.update(doc.ref, { is_read: true });
+          } else if (doc.ref && typeof doc.ref.update === 'function') {
+            await doc.ref.update({ is_read: true });
+          } else {
+            await db.collection(COLLECTION).doc(String(doc.id)).update({ is_read: true });
+          }
         }
       }
+      if (batch) await batch.commit();
+    } catch (err) {
+      console.warn('[Firestore] markConversationRead warning:', err.message);
     }
-    if (batch) await batch.commit();
+
+    // 2. Sync isRead: true to Firebase Data Connect Cloud SQL so listByConversation reflects seen receipts
+    try {
+      const convUUID = toUUID(convIdStr);
+      const q = `
+        query ListConvMessagesForRead($convId: UUID!) {
+          messages(where: { conversationId: { eq: $convId } }, limit: 200) {
+            id
+            senderId
+            isRead
+          }
+        }
+      `;
+      const res = await executeDataConnect(q, { convId: convUUID });
+      if (res.errors) {
+        console.warn('[Firebase DataConnect] ListConvMessagesForRead errors:', JSON.stringify(res.errors));
+      }
+      const rows = Array.isArray(res.data?.messages) ? res.data.messages : [];
+      const readerUUID = readerStr ? toUUID(readerStr) : '';
+      const idsToUpdate = new Set([...updatedIds].map((id) => toUUID(id)).filter(Boolean));
+      for (const row of rows) {
+        if (row.isRead !== true && (!readerUUID || toUUID(row.senderId) !== readerUUID)) {
+          idsToUpdate.add(toUUID(row.id));
+        }
+      }
+      const mut = `
+        mutation MarkMessageRead($id: UUID!) {
+          message_update(id: $id, data: { isRead: true })
+        }
+      `;
+      await Promise.all(
+        [...idsToUpdate].map(async (id) => {
+          const r = await executeDataConnect(mut, { id }).catch((e) => ({ errors: [e.message] }));
+          if (r?.errors) {
+            console.warn('[Firebase DataConnect] message_update error:', JSON.stringify(r.errors));
+          }
+        })
+      );
+    } catch (err) {
+      console.warn('[Firebase DataConnect] markConversationRead sync warning:', err.message);
+    }
+
     return true;
   }
 
