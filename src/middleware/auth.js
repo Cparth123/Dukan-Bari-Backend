@@ -16,8 +16,31 @@ function generateToken(user) {
   return jwt.sign(payload, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
 }
 
-// Verify JWT token string
+// Verify Web Superadmin Portal token (admin_token_<base64>)
+function verifyAdminPortalToken(token) {
+  if (!token || !String(token).startsWith('admin_token_')) return null;
+  try {
+    const b64 = String(token).slice('admin_token_'.length);
+    const decoded = Buffer.from(b64, 'base64').toString('utf8');
+    const expectedEmail = (process.env.ADMIN_EMAIL || process.env.SUPERADMIN_EMAIL || 'parthchauhan417418@gmail.com')
+      .trim()
+      .toLowerCase();
+    if (decoded.toLowerCase().startsWith(`${expectedEmail}:`)) {
+      return {
+        id: 'superadmin_root',
+        email: expectedEmail,
+        role: 'superadmin',
+        full_name: 'Platform Superadmin'
+      };
+    }
+  } catch {}
+  return null;
+}
+
+// Verify JWT token string (accepts standard JWTs and Web Superadmin Portal tokens)
 function verifyToken(token) {
+  const portalAdmin = verifyAdminPortalToken(token);
+  if (portalAdmin) return portalAdmin;
   try {
     return jwt.verify(token, JWT_SECRET);
   } catch (err) {

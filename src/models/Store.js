@@ -37,13 +37,17 @@ class StoreModel {
       review_count: parseInt(data.review_count || data.reviewCount, 10) || 0,
       banner_url: data.banner_url || data.bannerUrl || null,
       logo_url: data.logo_url || data.logoUrl || null,
-      is_verified: data.is_verified !== undefined ? Boolean(data.is_verified) : true,
+      verification_status: data.verification_status || (data.is_verified === false ? 'pending' : 'verified'),
+      is_verified: data.verification_status ? data.verification_status === 'verified' : (data.is_verified !== undefined ? Boolean(data.is_verified) : true),
       created_at: data.created_at || data.createdAt || new Date().toISOString(),
       updated_at: new Date().toISOString()
     };
   }
 
   static mapCloudSqlStore(s, cached = {}) {
+    const verStatus =
+      cached.verification_status ||
+      (cached.is_verified === false ? 'pending' : 'verified');
     return {
       ...cached,
       id: s.id,
@@ -72,6 +76,8 @@ class StoreModel {
       banner_url: s.bannerUrl !== undefined && s.bannerUrl !== null ? s.bannerUrl : (cached.banner_url || null),
       logo_url: s.logoUrl !== undefined && s.logoUrl !== null ? s.logoUrl : (cached.logo_url || null),
       description: s.description !== undefined && s.description !== null ? s.description : (cached.description || ''),
+      verification_status: verStatus,
+      is_verified: verStatus === 'verified',
       created_at: s.createdAt || cached.created_at
     };
   }
@@ -252,11 +258,24 @@ class StoreModel {
 
   static async update(id, updates) {
     const formattedId = toUUID(id);
+    const existing = await this.findById(id).catch(() => null);
+    const targetDocId = existing?.id ? String(existing.id) : String(id);
     const cleanUpdates = {
       ...updates,
       updated_at: new Date().toISOString()
     };
+    if (updates.store_name !== undefined && updates.name === undefined) cleanUpdates.name = updates.store_name;
+    if (updates.name !== undefined && updates.store_name === undefined) cleanUpdates.store_name = updates.name;
+    if (updates.address_line !== undefined && updates.address === undefined) cleanUpdates.address = updates.address_line;
+    if (updates.address !== undefined && updates.address_line === undefined) cleanUpdates.address_line = updates.address;
+    if (updates.phone_contact !== undefined && updates.phone === undefined) cleanUpdates.phone = updates.phone_contact;
+    if (updates.phone !== undefined && updates.phone_contact === undefined) cleanUpdates.phone_contact = updates.phone;
+    if (updates.verification_status !== undefined) {
+      cleanUpdates.is_verified = updates.verification_status === 'verified';
+    }
     delete cleanUpdates.id;
+    delete cleanUpdates.products;
+    delete cleanUpdates.reviews;
 
     // 1. Update in Firebase Data Connect
     try {
@@ -316,30 +335,16 @@ class StoreModel {
       console.warn('[Firebase DataConnect] update store error:', err.message);
     }
 
-    // 2. Update locally
-    await db.collection(COLLECTION).doc(String(id)).set(cleanUpdates, { merge: true });
-    return this.findById(id);
+    // 2. Update locally (also remove any non-hyphenated duplicate key if targetDocId differs)
+    await db.collection(COLLECTION).doc(targetDocId).set(cleanUpdates, { merge: true });
+    if (targetDocId !== String(id)) {
+      await db.collection(COLLECTION).doc(String(id)).set(cleanUpdates, { merge: true }).catch(() => {});
+    }
+    return this.findById(targetDocId);
   }
 
   static async toggleLiveStatus(id, isOpen) {
     return this.update(id, { is_live_open: Boolean(isOpen) });
-  }
-
-  static async delete(id) {
-    const formattedId = toUUID(id);
-    try {
-      const mutation = `
-        mutation DeleteStore($id: UUID!) {
-          store_delete(id: $id)
-        }
-      `;
-      await executeDataConnect(mutation, { id: formattedId });
-      console.log('[Firebase DataConnect] Successfully deleted Store from Cloud SQL:', id);
-    } catch (err) {
-      console.warn('[Firebase DataConnect] delete store error:', err.message);
-    }
-    await db.collection(COLLECTION).doc(String(id)).delete();
-    return true;
   }
 
   static async list({ category, is_live_open, city, limit = 100, includeProducts = true } = {}) {
@@ -377,10 +382,21 @@ class StoreModel {
       `;
       const res = await executeDataConnect(q);
       if (Array.isArray(res.data?.stores)) {
-        let stores = res.data.stores.map(s => ({
-          ...this.mapCloudSqlStore(s),
-          products: []
-        }));
+        const cachedSnap = await db.collection(COLLECTION).get().catch(() => ({ docs: [] }));
+        const cachedMap = new Map();
+        for (const doc of cachedSnap.docs || []) {
+          const d = doc.data();
+          const normId = String(d.id || doc.id).replace(/-/g, '').toLowerCase();
+          cachedMap.set(normId, d);
+        }
+
+        let stores = res.data.stores.map(s => {
+          const normId = String(s.id).replace(/-/g, '').toLowerCase();
+          return {
+            ...this.mapCloudSqlStore(s, cachedMap.get(normId) || {}),
+            products: []
+          };
+        });
 
         if (category && category !== 'All') {
           stores = stores.filter(s => s.category.toLowerCase().includes(category.toLowerCase()));
@@ -448,6 +464,7 @@ class StoreModel {
   static async delete(id) {
     if (!id) return false;
     const formattedId = toUUID(id);
+    const normTarget = String(id).replace(/-/g, '').toLowerCase();
     try {
       const mutation = `
         mutation DeleteStore($id: UUID!) {
@@ -459,7 +476,23 @@ class StoreModel {
     } catch (err) {
       console.warn('[Firebase DataConnect] delete store error:', err.message);
     }
-    await db.collection(COLLECTION).doc(String(id)).delete();
+    await db.collection(COLLECTION).doc(String(id)).delete().catch(() => {});
+    if (formattedId && formattedId !== String(id)) {
+      await db.collection(COLLECTION).doc(String(formattedId)).delete().catch(() => {});
+    }
+    // Remove any hyphenless/hyphenated alias docs and orphan child products in Firestore/local DB
+    try {
+      const allDocs = await db.collection(COLLECTION).get();
+      for (const d of allDocs.docs) {
+        if (String(d.id).replace(/-/g, '').toLowerCase() === normTarget) {
+          await db.collection(COLLECTION).doc(d.id).delete().catch(() => {});
+        }
+      }
+      const prodSnap = await db.collection('products').where('store_id', '==', String(id)).get();
+      for (const pd of prodSnap.docs) {
+        await db.collection('products').doc(pd.id).delete().catch(() => {});
+      }
+    } catch {}
     return true;
   }
 }

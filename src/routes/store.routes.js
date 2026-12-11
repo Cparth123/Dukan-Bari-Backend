@@ -1,9 +1,27 @@
 const express = require('express');
 const router = express.Router();
-const { Store, Product, Review } = require('../models');
+const { Store, Product, Review, User } = require('../models');
 const { requireAuth, requireRole, optionalAuth } = require('../middleware/auth');
 const { getIO } = require('../socket');
 const { deleteFromCloudinary } = require('../config/cloudinary');
+
+async function resolveOwnerIdForAdminCreate(req) {
+  if (req.body?.owner_id && req.body.owner_id !== 'superadmin_root') {
+    return String(req.body.owner_id);
+  }
+  const adminEmail = (req.user?.email || process.env.ADMIN_EMAIL || 'parthchauhan417418@gmail.com').trim().toLowerCase();
+  let owner = await User.findByEmail(adminEmail).catch(() => null);
+  if (!owner) {
+    owner = await User.create({
+      email: adminEmail,
+      full_name: req.user?.full_name || 'Platform Superadmin',
+      role: 'superadmin'
+    }).catch(() => null);
+  }
+  if (owner?.id) return String(owner.id);
+  const allUsers = await User.list({ limit: 1 }).catch(() => []);
+  return allUsers[0]?.id ? String(allUsers[0].id) : String(req.user.id);
+}
 
 // 1. Hyperlocal Store Discovery Radar
 router.get('/', optionalAuth, async (req, res) => {
@@ -60,7 +78,7 @@ router.get('/:id', async (req, res) => {
   }
 });
 
-// 3. Create or Update Store (Dukandar only)
+// 3. Create or Update Store (Dukandar or Superadmin)
 router.post('/', requireAuth, requireRole('dukandar', 'superadmin'), async (req, res) => {
   try {
     let store = null;
@@ -68,21 +86,37 @@ router.post('/', requireAuth, requireRole('dukandar', 'superadmin'), async (req,
     if (storeId) {
       store = await Store.findById(storeId);
     }
-    if (!store && req.user.id) {
+    if (!store && req.user.role !== 'superadmin' && req.user.id) {
       store = await Store.findByOwnerId(req.user.id);
     }
 
     if (store) {
       // UPDATE existing store! Do NOT create a duplicate row!
       const updated = await Store.update(store.id, req.body);
+      try {
+        const io = getIO();
+        const ev = { storeId: String(store.id), store_id: String(store.id), store: updated };
+        io.emit('store_updated', ev);
+        io.to('radar').emit('store_updated', ev);
+      } catch {}
       return res.json({ success: true, store: updated });
     }
 
+    const ownerId = req.user.role === 'superadmin'
+      ? await resolveOwnerIdForAdminCreate(req)
+      : req.user.id;
+
     const storeData = {
       ...req.body,
-      owner_id: req.user.id
+      owner_id: ownerId
     };
     const newStore = await Store.create(storeData);
+    try {
+      const io = getIO();
+      const ev = { storeId: String(newStore.id), store_id: String(newStore.id), store: newStore };
+      io.emit('store_created', ev);
+      io.to('radar').emit('store_created', ev);
+    } catch {}
     return res.status(201).json({ success: true, store: newStore });
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });
@@ -184,6 +218,12 @@ router.delete('/:id', requireAuth, requireRole('dukandar', 'superadmin'), async 
     }
 
     await Store.delete(req.params.id);
+    try {
+      const io = getIO();
+      const ev = { storeId: String(req.params.id), store_id: String(req.params.id) };
+      io.emit('store_deleted', ev);
+      io.to('radar').emit('store_deleted', ev);
+    } catch {}
     return res.json({ success: true, message: 'Store deleted successfully' });
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });
