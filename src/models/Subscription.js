@@ -58,6 +58,8 @@ class SubscriptionModel {
       razorpay_order_id: data.razorpay_order_id || data.razorpayOrderId || null,
       razorpay_payment_id: data.razorpay_payment_id || data.razorpayPaymentId || null,
       razorpay_signature: data.razorpay_signature || data.razorpaySignature || null,
+      deactivated_at: data.deactivated_at || null,
+      deactivation_reason: data.deactivation_reason || null,
       create_date: createDate,
       created_at: createDate,
       trial_started_at: trialStart,

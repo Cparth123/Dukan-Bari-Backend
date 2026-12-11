@@ -66,6 +66,9 @@ class UserModel {
           longitude: cachedData.longitude !== undefined ? cachedData.longitude : null,
           avatar_url: u.avatarUrl,
           password_hash: cachedData.password_hash || null,
+          is_active: cachedData.is_active !== undefined ? Boolean(cachedData.is_active) : true,
+          deactivated_at: cachedData.deactivated_at || null,
+          deactivation_reason: cachedData.deactivation_reason || null,
           created_at: u.createdAt
         };
         await db.collection(COLLECTION).doc(String(u.id)).set(userObj, { merge: true });
@@ -119,6 +122,9 @@ class UserModel {
           longitude: cachedData.longitude !== undefined ? cachedData.longitude : null,
           avatar_url: u.avatarUrl,
           password_hash: cachedData.password_hash || null,
+          is_active: cachedData.is_active !== undefined ? Boolean(cachedData.is_active) : true,
+          deactivated_at: cachedData.deactivated_at || null,
+          deactivation_reason: cachedData.deactivation_reason || null,
           created_at: u.createdAt
         };
         await db.collection(COLLECTION).doc(String(u.id)).set(userObj, { merge: true });
@@ -183,6 +189,9 @@ class UserModel {
             longitude: cachedData.longitude !== undefined ? cachedData.longitude : null,
             avatar_url: u.avatarUrl,
             password_hash: cachedData.password_hash || null,
+            is_active: cachedData.is_active !== undefined ? Boolean(cachedData.is_active) : true,
+            deactivated_at: cachedData.deactivated_at || null,
+            deactivation_reason: cachedData.deactivation_reason || null,
             created_at: u.createdAt
           };
           await db.collection(COLLECTION).doc(String(u.id)).set(userObj, { merge: true });
@@ -276,8 +285,10 @@ class UserModel {
     return this.findById(id);
   }
 
-  static async list({ role, limit = 50 } = {}) {
-    // 1. Try Firebase Data Connect
+  static async list({ role, limit = 200 } = {}) {
+    const byId = new Map();
+
+    // 1. Try Firebase Data Connect (Cloud SQL)
     try {
       const q = `
         query ListUsers {
@@ -293,27 +304,52 @@ class UserModel {
         }
       `;
       const res = await executeDataConnect(q);
-      if (res.data?.users) {
-        let users = res.data.users.map(u => ({
-          id: u.id,
-          email: u.email,
-          phone: u.phone,
-          full_name: u.fullName,
-          role: u.role,
-          avatar_url: u.avatarUrl,
-          created_at: u.createdAt
-        }));
-        if (role) users = users.filter(u => u.role === role);
-        return users;
+      if (Array.isArray(res.data?.users)) {
+        for (const u of res.data.users) {
+          const cachedDoc = await db.collection(COLLECTION).doc(String(u.id)).get();
+          const cached = cachedDoc.exists ? cachedDoc.data() : {};
+          byId.set(String(u.id), {
+            ...cached,
+            id: u.id,
+            email: u.email || cached.email || null,
+            phone: u.phone || cached.phone || null,
+            full_name: u.fullName || cached.full_name || '',
+            role: u.role || cached.role || 'customer',
+            avatar_url: u.avatarUrl || cached.avatar_url || null,
+            is_active: cached.is_active !== undefined ? Boolean(cached.is_active) : true,
+            deactivated_at: cached.deactivated_at || null,
+            deactivation_reason: cached.deactivation_reason || null,
+            created_at: u.createdAt || cached.created_at || null
+          });
+        }
       }
     } catch (err) {
       console.warn('[Firebase DataConnect] list users notice:', err.message);
     }
 
-    let query = db.collection(COLLECTION);
-    if (role) query = query.where('role', '==', role);
-    const snap = await query.limit(limit).get();
-    return snap.docs.map(d => d.data());
+    // 2. Merge Firestore / persistent disk docs so local-only or cached attributes are complete
+    try {
+      let query = db.collection(COLLECTION);
+      if (role) query = query.where('role', '==', role);
+      const snap = await query.limit(limit).get();
+      for (const d of snap.docs) {
+        const data = d.data();
+        const uid = String(data.id || d.id);
+        if (!byId.has(uid)) {
+          byId.set(uid, {
+            ...data,
+            id: uid,
+            is_active: data.is_active !== undefined ? Boolean(data.is_active) : true,
+            deactivated_at: data.deactivated_at || null,
+            deactivation_reason: data.deactivation_reason || null
+          });
+        }
+      }
+    } catch {}
+
+    let users = Array.from(byId.values());
+    if (role) users = users.filter((u) => u.role === role);
+    return users.slice(0, limit);
   }
 
   static async delete(id) {

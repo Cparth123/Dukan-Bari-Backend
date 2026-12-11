@@ -113,6 +113,35 @@ async function getUserSubscription(user, store = null) {
   const effectiveTrialStart = saved?.trial_started_at || accountCreatedAt;
   const effectiveTrialEndMs = (Date.parse(effectiveTrialStart) || trialStartMs) + 7 * DAY_MS;
 
+  if (saved && (saved.status === 'deactivated' || saved.payment_status === 'deactivated_by_admin')) {
+    return {
+      id: saved.id || String(user.id),
+      plan: saved.plan || 'deactivated',
+      plan_name: saved.plan_name || 'Plan Deactivated by Admin',
+      status: 'deactivated',
+      payment_status: 'deactivated_by_admin',
+      pending: false,
+      done: false,
+      amount: Number(saved.amount) || 0,
+      is_active: false,
+      is_trial: false,
+      days_remaining: 0,
+      create_date: saved.create_date || saved.created_at || accountCreatedAt,
+      trial_started_at: effectiveTrialStart,
+      trial_ends_at: new Date(effectiveTrialEndMs).toISOString(),
+      activated_at: saved.activated_at || null,
+      deactivated_at: saved.deactivated_at || saved.updated_at || new Date().toISOString(),
+      deactivation_reason: saved.deactivation_reason || 'Deactivated by Platform Admin',
+      expire_date: saved.expire_date || saved.expires_at || new Date().toISOString(),
+      expires_at: saved.expires_at || new Date().toISOString(),
+      payment_method: saved.payment_method || null,
+      transaction_ref: saved.transaction_ref || saved.razorpay_payment_id || null,
+      razorpay_order_id: saved.razorpay_order_id || null,
+      razorpay_payment_id: saved.razorpay_payment_id || null,
+      activation_note: saved.deactivation_reason || 'Subscription deactivated by Platform Superadmin.'
+    };
+  }
+
   if (saved?.plan && saved.plan !== 'trial_7d') {
     const expMs = saved.expires_at ? (Date.parse(saved.expires_at) || 0) : 0;
     const isPaymentSubmitted =
@@ -270,6 +299,15 @@ router.post('/register', async (req, res) => {
     }
 
     if (existing) {
+      if (existing.is_active === false) {
+        return res.status(403).json({
+          success: false,
+          account_deactivated: true,
+          error: existing.deactivation_reason
+            ? `Your account has been deactivated by Admin: ${existing.deactivation_reason}`
+            : 'Your account has been deactivated by Platform Admin. Please contact support.'
+        });
+      }
       // If account already exists with this email or phone, update credentials and seamlessly log in!
       let passwordHash = existing.password_hash;
       if (password) {
@@ -403,6 +441,16 @@ router.post('/login', async (req, res) => {
 
     if (!user) {
       return res.status(401).json({ success: false, error: 'Account not found. Please sign up first.' });
+    }
+
+    if (user.is_active === false) {
+      return res.status(403).json({
+        success: false,
+        account_deactivated: true,
+        error: user.deactivation_reason
+          ? `Account deactivated by Admin: ${user.deactivation_reason}`
+          : 'Your account has been deactivated by Platform Admin. Contact support to reactivate.'
+      });
     }
 
     // Check password if set
@@ -687,6 +735,14 @@ router.post('/google', async (req, res) => {
           category: 'General'
         });
       }
+    } else if (user.is_active === false) {
+      return res.status(403).json({
+        success: false,
+        account_deactivated: true,
+        error: user.deactivation_reason
+          ? `Account deactivated by Admin: ${user.deactivation_reason}`
+          : 'Your account has been deactivated by Platform Admin.'
+      });
     }
 
     const token = generateToken(user);
@@ -718,6 +774,15 @@ router.get('/me', requireAuth, async (req, res) => {
     const user = await User.findById(req.user.id);
     if (!user) {
       return res.status(404).json({ success: false, error: 'User not found' });
+    }
+    if (user.is_active === false) {
+      return res.status(403).json({
+        success: false,
+        account_deactivated: true,
+        error: user.deactivation_reason
+          ? `Account deactivated by Admin: ${user.deactivation_reason}`
+          : 'Your account has been deactivated by Platform Admin.'
+      });
     }
 
     let store = null;
@@ -1010,6 +1075,15 @@ router.get('/subscription', requireAuth, async (req, res) => {
     if (!user) {
       return res.status(404).json({ success: false, error: 'User not found' });
     }
+    if (user.is_active === false) {
+      return res.status(403).json({
+        success: false,
+        account_deactivated: true,
+        error: user.deactivation_reason
+          ? `Account deactivated by Admin: ${user.deactivation_reason}`
+          : 'Your account has been deactivated by Platform Admin.'
+      });
+    }
     const store = user.role === 'dukandar' ? await Store.findByOwnerId(user.id) : null;
     const subscription = await getUserSubscription(user, store);
     const logs = await PaymentLog.listByUserId(user.id, { limit: 25 }).catch(() => []);
@@ -1039,6 +1113,15 @@ router.post('/razorpay/order', requireAuth, async (req, res) => {
     const user = await User.findById(req.user.id);
     if (!user) {
       return res.status(404).json({ success: false, error: 'User not found' });
+    }
+    if (user.is_active === false) {
+      return res.status(403).json({
+        success: false,
+        account_deactivated: true,
+        error: user.deactivation_reason
+          ? `Account deactivated by Admin: ${user.deactivation_reason}`
+          : 'Your account has been deactivated by Platform Admin.'
+      });
     }
     const store = user.role === 'dukandar' ? await Store.findByOwnerId(user.id) : null;
     const meta = getPlanMeta(cleanPlan);
@@ -1657,6 +1740,15 @@ router.post('/subscription', requireAuth, async (req, res) => {
     if (!user) {
       return res.status(404).json({ success: false, error: 'User not found' });
     }
+    if (user.is_active === false) {
+      return res.status(403).json({
+        success: false,
+        account_deactivated: true,
+        error: user.deactivation_reason
+          ? `Account deactivated by Admin: ${user.deactivation_reason}`
+          : 'Your account has been deactivated by Platform Admin.'
+      });
+    }
     const store = user.role === 'dukandar' ? await Store.findByOwnerId(user.id) : null;
     const existingSub = await getUserSubscription(user, store);
     const meta = getPlanMeta(cleanPlan);
@@ -1890,6 +1982,364 @@ router.post('/admin/subscriptions/:userId/activate', requireAdminAccess, async (
   } catch (err) {
     console.error('[Admin] Manual activation error:', err.message);
     return res.status(500).json({ success: false, error: 'Failed to activate subscription: ' + err.message });
+  }
+});
+
+// Admin: Deactivate a Partner's Subscription Plan
+router.post('/admin/subscriptions/:userId/deactivate', requireAdminAccess, async (req, res) => {
+  try {
+    const targetUserId = String(req.params.userId);
+    const { reason = 'Deactivated by Platform Admin' } = req.body || {};
+
+    const user = await User.findById(targetUserId);
+    if (!user) {
+      return res.status(404).json({ success: false, error: 'Partner user not found' });
+    }
+    const store = await Store.findByOwnerId(targetUserId).catch(() => null);
+    const existingSub = await Subscription.findByUserId(targetUserId).catch(() => null);
+    const nowIso = new Date().toISOString();
+
+    const updatedSub = await Subscription.upsertByUser({
+      ...(existingSub || {}),
+      user_id: targetUserId,
+      store_id: store?.id ? String(store.id) : existingSub?.store_id || null,
+      plan: existingSub?.plan || 'trial_7d',
+      plan_name: existingSub?.plan_name || 'Deactivated Plan',
+      amount: Number(existingSub?.amount) || 0,
+      status: 'deactivated',
+      payment_status: 'deactivated_by_admin',
+      pending: false,
+      done: false,
+      is_pending: false,
+      is_done: false,
+      deactivated_at: nowIso,
+      deactivation_reason: String(reason).trim() || 'Deactivated by Platform Admin',
+      expire_date: nowIso,
+      expires_at: nowIso,
+      updated_at: nowIso
+    });
+
+    // If the partner has an active store, set it offline until plan is reactivated
+    if (store?.id) {
+      await Store.update(store.id, { is_live_open: false }).catch(() => {});
+    }
+
+    await emitPaymentLog({
+      user_id: targetUserId,
+      store_id: store?.id ? String(store.id) : null,
+      plan: updatedSub.plan,
+      plan_name: updatedSub.plan_name,
+      amount: updatedSub.amount || 0,
+      currency: 'INR',
+      gateway: 'admin_control',
+      payment_method: 'admin_override',
+      event_type: 'admin_plan_deactivated',
+      status: 'deactivated',
+      message: `Subscription plan deactivated by Admin (${String(reason).trim()})`
+    }).catch(() => {});
+
+    const subscription = await getUserSubscription(user, store);
+
+    try {
+      const io = getIO();
+      io.to(`user:${targetUserId}`).emit('subscription_updated', {
+        user_id: targetUserId,
+        subscription
+      });
+      if (store?.id) {
+        io.to(`store:${store.id}`).emit('subscription_updated', {
+          user_id: targetUserId,
+          subscription
+        });
+        io.emit('store_status_changed', {
+          storeId: String(store.id),
+          store_id: String(store.id),
+          store_name: store.name,
+          is_live_open: false,
+          isLiveOpen: false
+        });
+      }
+    } catch {}
+
+    return res.json({
+      success: true,
+      message: `Subscription plan deactivated for ${store?.name || user.full_name}.`,
+      subscription
+    });
+  } catch (err) {
+    console.error('[Admin] Plan deactivation error:', err.message);
+    return res.status(500).json({ success: false, error: 'Failed to deactivate subscription: ' + err.message });
+  }
+});
+
+// Admin: List All Users (Clients/Customers + Shopkeepers/Partners)
+router.get('/admin/users', requireAdminAccess, async (req, res) => {
+  try {
+    const roleFilter = req.query.role ? String(req.query.role) : undefined;
+    const users = await User.list({ role: roleFilter, limit: 300 });
+
+    const hydrated = await Promise.all(
+      users.map(async (u) => {
+        const uid = String(u.id);
+        let store = null;
+        let sub = null;
+        if (u.role === 'dukandar') {
+          store = await Store.findByOwnerId(uid).catch(() => null);
+          sub = await getUserSubscription(u, store).catch(() => null);
+        }
+        return {
+          id: uid,
+          full_name: u.full_name || u.name || 'User',
+          email: u.email || '',
+          phone: u.phone || u.phone_number || '',
+          role: u.role || 'customer',
+          avatar_url: u.avatar_url || null,
+          is_active: u.is_active !== false,
+          deactivated_at: u.deactivated_at || null,
+          deactivation_reason: u.deactivation_reason || null,
+          created_at: u.created_at || null,
+          store_id: store?.id || null,
+          store_name: store?.name || null,
+          store_category: store?.category || null,
+          is_live_open: store ? Boolean(store.is_live_open) : null,
+          subscription_status: sub?.status || null,
+          plan_name: sub?.plan_name || null
+        };
+      })
+    );
+
+    hydrated.sort((a, b) => (Date.parse(b.created_at || 0) || 0) - (Date.parse(a.created_at || 0) || 0));
+
+    return res.json({
+      success: true,
+      count: hydrated.length,
+      users: hydrated
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// Admin: Deactivate User Account (Client or Shopkeeper)
+router.post('/admin/users/:userId/deactivate', requireAdminAccess, async (req, res) => {
+  try {
+    const targetUserId = String(req.params.userId);
+    const { reason = 'Account suspended by Platform Superadmin' } = req.body || {};
+
+    const user = await User.findById(targetUserId);
+    if (!user) {
+      return res.status(404).json({ success: false, error: 'User account not found' });
+    }
+
+    const cleanReason = String(reason).trim() || 'Account deactivated by Platform Admin';
+    const nowIso = new Date().toISOString();
+
+    await User.update(targetUserId, {
+      is_active: false,
+      deactivated_at: nowIso,
+      deactivation_reason: cleanReason
+    });
+
+    // If partner, take their store offline on live radar
+    let store = null;
+    if (user.role === 'dukandar') {
+      store = await Store.findByOwnerId(targetUserId).catch(() => null);
+      if (store?.id) {
+        await Store.update(store.id, { is_live_open: false }).catch(() => {});
+      }
+    }
+
+    try {
+      const io = getIO();
+      io.to(`user:${targetUserId}`).emit('account_deactivated', {
+        user_id: targetUserId,
+        reason: cleanReason,
+        deactivated_at: nowIso
+      });
+      if (store?.id) {
+        io.emit('store_status_changed', {
+          storeId: String(store.id),
+          store_id: String(store.id),
+          store_name: store.name,
+          is_live_open: false,
+          isLiveOpen: false
+        });
+      }
+    } catch {}
+
+    return res.json({
+      success: true,
+      message: `Account for ${user.full_name || user.email || targetUserId} has been deactivated.`
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: 'Failed to deactivate account: ' + err.message });
+  }
+});
+
+// Admin: Reactivate User Account
+router.post('/admin/users/:userId/activate', requireAdminAccess, async (req, res) => {
+  try {
+    const targetUserId = String(req.params.userId);
+    const user = await User.findById(targetUserId);
+    if (!user) {
+      return res.status(404).json({ success: false, error: 'User account not found' });
+    }
+
+    await User.update(targetUserId, {
+      is_active: true,
+      deactivated_at: null,
+      deactivation_reason: null
+    });
+
+    return res.json({
+      success: true,
+      message: `Account for ${user.full_name || user.email || targetUserId} has been reactivated.`
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: 'Failed to reactivate account: ' + err.message });
+  }
+});
+
+// Admin: List Personal Messages Sent to Clients & Shopkeepers
+router.get('/admin/messages', requireAdminAccess, async (req, res) => {
+  try {
+    const recipientId = req.query.recipient_id ? String(req.query.recipient_id) : null;
+    let query = db.collection('admin_messages');
+    if (recipientId) query = query.where('recipient_id', '==', recipientId);
+    const snap = await query.limit(300).get();
+    const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    list.sort((a, b) => (Date.parse(b.created_at || 0) || 0) - (Date.parse(a.created_at || 0) || 0));
+    return res.json({ success: true, count: list.length, messages: list });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// Admin: Send Personal Direct Message to Individual Client or Shopkeeper (or Audience Group)
+router.post('/admin/messages', requireAdminAccess, async (req, res) => {
+  try {
+    const { recipientId, recipientIds, targetGroup, subject = 'Message from LocalSetu Admin', message } = req.body || {};
+    const cleanText = String(message || '').trim();
+    if (!cleanText) {
+      return res.status(400).json({ success: false, error: 'Message text is required.' });
+    }
+
+    const targets = [];
+    if (recipientId) {
+      const u = await User.findById(String(recipientId)).catch(() => null);
+      if (!u) return res.status(404).json({ success: false, error: 'Recipient user not found.' });
+      targets.push(u);
+    } else if (Array.isArray(recipientIds) && recipientIds.length > 0) {
+      for (const id of recipientIds) {
+        const u = await User.findById(String(id)).catch(() => null);
+        if (u) targets.push(u);
+      }
+    } else if (targetGroup === 'customers' || targetGroup === 'dukandar' || targetGroup === 'all') {
+      const roleParam = targetGroup === 'customers' ? 'customer' : targetGroup === 'dukandar' ? 'dukandar' : undefined;
+      const allUsers = await User.list({ role: roleParam, limit: 300 });
+      targets.push(...allUsers);
+    } else {
+      return res.status(400).json({ success: false, error: 'Select a recipient client/shopkeeper or target audience.' });
+    }
+
+    if (targets.length === 0) {
+      return res.status(400).json({ success: false, error: 'No matching recipients found.' });
+    }
+
+    const nowIso = new Date().toISOString();
+    const io = (() => {
+      try {
+        return getIO();
+      } catch {
+        return null;
+      }
+    })();
+
+    const savedMessages = [];
+    for (const u of targets) {
+      const uid = String(u.id);
+      const store = u.role === 'dukandar' ? await Store.findByOwnerId(uid).catch(() => null) : null;
+      const msgId = `adm_msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const record = {
+        id: msgId,
+        recipient_id: uid,
+        recipient_role: u.role || 'customer',
+        recipient_name: u.full_name || u.name || 'User',
+        recipient_email: u.email || '',
+        store_id: store?.id ? String(store.id) : null,
+        store_name: store?.name || null,
+        subject: String(subject || 'Message from LocalSetu Admin').trim(),
+        message: cleanText,
+        sender_name: 'Platform Superadmin',
+        sender_role: 'superadmin',
+        is_read: false,
+        created_at: nowIso
+      };
+
+      await db.collection('admin_messages').doc(msgId).set(record);
+      savedMessages.push(record);
+
+      if (io) {
+        io.to(`user:${uid}`).emit('admin_direct_message', record);
+        io.to(`user:${uid}`).emit('chat_notification', {
+          conversation_id: `admin_${uid}`,
+          store_id: store?.id ? String(store.id) : 'admin_desk',
+          store_name: `Admin: ${record.subject}`,
+          customer_id: uid,
+          message: {
+            id: msgId,
+            sender_role: u.role === 'dukandar' ? 'customer' : 'dukandar',
+            sender_name: 'Platform Superadmin',
+            text: `${record.subject}: ${cleanText}`,
+            content: cleanText,
+            created_at: nowIso
+          }
+        });
+        if (store?.id) {
+          io.to(`store:${store.id}`).emit('admin_direct_message', record);
+        }
+      }
+    }
+
+    return res.json({
+      success: true,
+      sentCount: savedMessages.length,
+      message:
+        savedMessages.length === 1
+          ? `Personal message delivered to ${savedMessages[0].recipient_name}!`
+          : `Personal message delivered to ${savedMessages.length} recipients!`,
+      messages: savedMessages
+    });
+  } catch (err) {
+    console.error('[Admin] Direct message error:', err.message);
+    return res.status(500).json({ success: false, error: 'Failed to send admin message: ' + err.message });
+  }
+});
+
+// Authenticated Client / Shopkeeper: Fetch Personal Admin Messages
+router.get('/my-admin-messages', requireAuth, async (req, res) => {
+  try {
+    const uid = String(req.user.id);
+    const snap = await db.collection('admin_messages').where('recipient_id', '==', uid).limit(100).get();
+    const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    list.sort((a, b) => (Date.parse(b.created_at || 0) || 0) - (Date.parse(a.created_at || 0) || 0));
+    return res.json({ success: true, count: list.length, messages: list });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/my-admin-messages/:id/read', requireAuth, async (req, res) => {
+  try {
+    const docRef = db.collection('admin_messages').doc(String(req.params.id));
+    const snap = await docRef.get();
+    if (!snap.exists || String(snap.data()?.recipient_id) !== String(req.user.id)) {
+      return res.status(404).json({ success: false, error: 'Message not found' });
+    }
+    await docRef.set({ is_read: true, read_at: new Date().toISOString() }, { merge: true });
+    return res.json({ success: true });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
   }
 });
 
