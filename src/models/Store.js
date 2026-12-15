@@ -81,6 +81,11 @@ class StoreModel {
       banner_url: s.bannerUrl !== undefined && s.bannerUrl !== null ? s.bannerUrl : (cached.banner_url || null),
       logo_url: s.logoUrl !== undefined && s.logoUrl !== null ? s.logoUrl : (cached.logo_url || null),
       description: s.description !== undefined && s.description !== null ? s.description : (cached.description || ''),
+      gstin: s.gstin !== undefined && s.gstin !== null ? s.gstin : (cached.gstin || ''),
+      legal_name: s.legalName !== undefined && s.legalName !== null ? s.legalName : (cached.legal_name || s.name),
+      state_code: s.stateCode !== undefined && s.stateCode !== null ? s.stateCode : (cached.state_code || '24'),
+      pan: s.pan !== undefined && s.pan !== null ? s.pan : (cached.pan || ''),
+      invoice_prefix: s.invoicePrefix !== undefined && s.invoicePrefix !== null ? s.invoicePrefix : (cached.invoice_prefix || 'INV'),
       verification_status: verStatus,
       is_verified: verStatus === 'verified',
       created_at: s.createdAt || cached.created_at
@@ -119,6 +124,11 @@ class StoreModel {
             bannerUrl
             logoUrl
             description
+            gstin
+            legalName
+            stateCode
+            pan
+            invoicePrefix
             createdAt
           }
         }
@@ -175,6 +185,11 @@ class StoreModel {
             bannerUrl
             logoUrl
             description
+            gstin
+            legalName
+            stateCode
+            pan
+            invoicePrefix
             createdAt
           }
         }
@@ -326,6 +341,17 @@ class StoreModel {
       if (updates.logo_url !== undefined || updates.logoUrl !== undefined) {
         dataPayload.logoUrl = updates.logo_url !== undefined ? updates.logo_url : updates.logoUrl;
       }
+      if (updates.gstin !== undefined) dataPayload.gstin = String(updates.gstin || '').trim().toUpperCase();
+      if (updates.legal_name !== undefined || updates.legalName !== undefined) {
+        dataPayload.legalName = updates.legal_name !== undefined ? updates.legal_name : updates.legalName;
+      }
+      if (updates.state_code !== undefined || updates.stateCode !== undefined) {
+        dataPayload.stateCode = updates.state_code !== undefined ? updates.state_code : updates.stateCode;
+      }
+      if (updates.pan !== undefined) dataPayload.pan = String(updates.pan || '').trim().toUpperCase();
+      if (updates.invoice_prefix !== undefined || updates.invoicePrefix !== undefined) {
+        dataPayload.invoicePrefix = String(updates.invoice_prefix !== undefined ? updates.invoice_prefix : updates.invoicePrefix || 'INV').trim().toUpperCase();
+      }
 
       if (Object.keys(dataPayload).length > 0) {
         const mutation = `
@@ -381,6 +407,11 @@ class StoreModel {
             bannerUrl
             logoUrl
             description
+            gstin
+            legalName
+            stateCode
+            pan
+            invoicePrefix
             createdAt
           }
         }
