@@ -111,10 +111,49 @@ function requireRole(...allowedRoles) {
   };
 }
 
+// Middleware: Require valid JWT token (supports ?token= query fallback for browser/mobile PDF downloads)
+async function requireAuthOrQueryToken(req, res, next) {
+  try {
+    let token = null;
+
+    if (req.headers.authorization && req.headers.authorization.startsWith('Bearer ')) {
+      token = req.headers.authorization.split(' ')[1];
+    } else if (req.cookies && req.cookies.token) {
+      token = req.cookies.token;
+    } else if (req.query && req.query.token) {
+      token = String(req.query.token).trim();
+    }
+
+    if (!token) {
+      return res.status(401).json({
+        success: false,
+        error: 'Authentication required. No Bearer or query token provided.'
+      });
+    }
+
+    const decoded = verifyToken(token);
+    if (!decoded || !decoded.id) {
+      return res.status(401).json({
+        success: false,
+        error: 'Invalid or expired authentication token.'
+      });
+    }
+
+    req.user = decoded;
+    next();
+  } catch (err) {
+    return res.status(401).json({
+      success: false,
+      error: 'Token authentication failed: ' + err.message
+    });
+  }
+}
+
 module.exports = {
   generateToken,
   verifyToken,
   requireAuth,
+  requireAuthOrQueryToken,
   optionalAuth,
   requireRole,
   JWT_SECRET

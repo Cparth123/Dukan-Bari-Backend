@@ -19,6 +19,9 @@ const offerRoutes = require('./routes/offer.routes');
 const reviewRoutes = require('./routes/review.routes');
 const uploadRoutes = require('./routes/upload.routes');
 const categoryRoutes = require('./routes/category.routes');
+const erpRoutes = require('./routes/erp.routes');
+const addressRoutes = require('./routes/address.routes');
+const orderRoutes = require('./routes/order.routes');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -126,6 +129,9 @@ app.use((req, res, next) => {
   app.use('/api/reviews', reviewRoutes);
   app.use('/api/upload', uploadRoutes);
   app.use('/api/categories', categoryRoutes);
+  app.use('/api/erp', erpRoutes);
+  app.use('/api/addresses', addressRoutes);
+  app.use('/api/orders', orderRoutes);
 
   // 6. 404 Handler
   app.use((req, res) => {

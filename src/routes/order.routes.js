@@ -1,0 +1,337 @@
+const express = require('express');
+const { v4: uuidv4 } = require('uuid');
+const router = express.Router();
+const { requireAuth, requireAuthOrQueryToken } = require('../middleware/auth');
+const { Store, User } = require('../models');
+const { getIO } = require('../socket');
+const { sendPushToUser } = require('../services/pushService');
+const { round2 } = require('../services/gstService');
+const { generateBillPdf, generateOrderPdf } = require('../services/pdfService');
+const {
+  COLLECTIONS,
+  listByField,
+  getById,
+  upsertDoc,
+  generateSeqCode,
+  saveBillRecord
+} = require('../services/erpDataService');
+
+const ALLOWED_ORDER_STATUSES = ['pending', 'accepted', 'preparing', 'ready', 'completed', 'cancelled'];
+
+function emitOrderEvent(event, order, storeOwnerId = null) {
+  try {
+    const io = getIO();
+    if (order.customer_id) io.to(`user:${order.customer_id}`).emit(event, order);
+    if (order.store_id) io.to(`store:${order.store_id}`).emit(event, order);
+    if (storeOwnerId) io.to(`user:${storeOwnerId}`).emit(event, order);
+  } catch {
+    // Ignore if socket not booted in standalone test script
+  }
+}
+
+// 1. Customer Create Order
+router.post('/', requireAuth, async (req, res) => {
+  try {
+    const storeId = req.body.store_id || req.body.storeId;
+    if (!storeId) return res.status(400).json({ success: false, error: 'store_id is required' });
+    const rawItems = Array.isArray(req.body.items) ? req.body.items : [];
+    if (!rawItems.length) return res.status(400).json({ success: false, error: 'Cart items cannot be empty' });
+
+    const store = await Store.findById(storeId);
+    if (!store) return res.status(404).json({ success: false, error: 'Store not found' });
+
+    const user = await User.findById(req.user.id).catch(() => null);
+    let subtotal = 0;
+    let gstTotal = 0;
+
+    const items = rawItems.map((it) => {
+      const qty = Math.max(1, Number(it.qty ?? it.quantity ?? 1) || 1);
+      const price = Math.max(0, Number(it.price ?? it.rate ?? 0) || 0);
+      const gstRate = Math.max(0, Number(it.gst_rate ?? 0) || 0);
+      const lineTotal = round2(qty * price);
+      const lineGst = round2((lineTotal * gstRate) / 100);
+      subtotal = round2(subtotal + lineTotal);
+      gstTotal = round2(gstTotal + lineGst);
+      return {
+        product_id: it.product_id || it.id || null,
+        name: String(it.name || 'Item').trim(),
+        hsn: String(it.hsn || '9997').trim(),
+        qty,
+        price: round2(price),
+        gst_rate: gstRate,
+        total: lineTotal
+      };
+    });
+
+    const grandTotal = round2(subtotal + gstTotal);
+    const id = uuidv4();
+    const nowIso = new Date().toISOString();
+    const order = {
+      id,
+      order_no: generateSeqCode('ORD'),
+      customer_id: String(req.user.id),
+      customer_name: String(req.body.customer_name || user?.full_name || 'Customer').trim(),
+      customer_phone: String(req.body.customer_phone || user?.phone || '').trim(),
+      delivery_address: String(req.body.delivery_address || 'Store Pickup / Local Delivery').trim(),
+      address_id: req.body.address_id || null,
+      store_id: String(store.id),
+      store_name: store.name,
+      store_phone: store.phone || '',
+      items,
+      subtotal,
+      gst_total: gstTotal,
+      grand_total: grandTotal,
+      payment_method: String(req.body.payment_method || 'Cash on Delivery / Store UPI').trim(),
+      notes: String(req.body.notes || '').trim(),
+      status: 'pending',
+      cancel_reason: '',
+      bill_id: null,
+      bill_no: null,
+      created_at: nowIso,
+      updated_at: nowIso
+    };
+
+    await upsertDoc(COLLECTIONS.ORDERS, id, order);
+    emitOrderEvent('new_order', order, store.owner_id);
+
+    if (store.owner_id) {
+      sendPushToUser({
+        userId: store.owner_id,
+        title: `New Order ${order.order_no}`,
+        body: `${order.customer_name} ordered Rs. ${grandTotal} (${items.length} items)`,
+        data: { type: 'new_order', orderId: order.id, storeId: store.id }
+      }).catch(() => {});
+    }
+
+    return res.status(201).json({ success: true, order });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 2. Customer Order History
+router.get('/my', requireAuth, async (req, res) => {
+  try {
+    const orders = await listByField(COLLECTIONS.ORDERS, 'customer_id', req.user.id, 'created_at');
+    return res.json({ success: true, orders });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 3. Shopkeeper Store Orders
+router.get('/store/:storeId', requireAuth, async (req, res) => {
+  try {
+    const store = await Store.findById(req.params.storeId);
+    if (!store) return res.status(404).json({ success: false, error: 'Store not found' });
+    if (req.user.role !== 'superadmin' && String(store.owner_id) !== String(req.user.id)) {
+      return res.status(403).json({ success: false, error: 'Forbidden' });
+    }
+    const orders = await listByField(COLLECTIONS.ORDERS, 'store_id', store.id, 'created_at');
+    return res.json({ success: true, orders });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 4. Single Order Details
+router.get('/:id', requireAuth, async (req, res) => {
+  try {
+    const order = await getById(COLLECTIONS.ORDERS, req.params.id);
+    if (!order) return res.status(404).json({ success: false, error: 'Order not found' });
+    const store = await Store.findById(order.store_id).catch(() => null);
+    const isAllowed =
+      req.user.role === 'superadmin' ||
+      String(order.customer_id) === String(req.user.id) ||
+      String(store?.owner_id) === String(req.user.id);
+    if (!isAllowed) return res.status(403).json({ success: false, error: 'Forbidden' });
+    return res.json({ success: true, order });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 5. Shopkeeper Order Status Update
+router.patch('/:id/status', requireAuth, async (req, res) => {
+  try {
+    const order = await getById(COLLECTIONS.ORDERS, req.params.id);
+    if (!order) return res.status(404).json({ success: false, error: 'Order not found' });
+    const store = await Store.findById(order.store_id);
+    if (req.user.role !== 'superadmin' && String(store?.owner_id) !== String(req.user.id)) {
+      return res.status(403).json({ success: false, error: 'Only the store owner can update order status' });
+    }
+
+    const nextStatus = String(req.body.status || '').toLowerCase();
+    if (!ALLOWED_ORDER_STATUSES.includes(nextStatus)) {
+      return res.status(400).json({ success: false, error: `Invalid status. Allowed: ${ALLOWED_ORDER_STATUSES.join(', ')}` });
+    }
+
+    const updated = {
+      ...order,
+      status: nextStatus,
+      cancel_reason: req.body.reason || order.cancel_reason || '',
+      updated_at: new Date().toISOString()
+    };
+    await upsertDoc(COLLECTIONS.ORDERS, order.id, updated);
+    emitOrderEvent('order_status_updated', updated, store?.owner_id);
+
+    sendPushToUser({
+      userId: updated.customer_id,
+      title: `Order ${updated.order_no}: ${nextStatus.toUpperCase()}`,
+      body: `Update from ${updated.store_name}: Your order is now ${nextStatus}.`,
+      data: { type: 'order_status_updated', orderId: updated.id, status: nextStatus }
+    }).catch(() => {});
+
+    return res.json({ success: true, order: updated });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 6. Customer Cancel Order
+router.patch('/:id/cancel', requireAuth, async (req, res) => {
+  try {
+    const order = await getById(COLLECTIONS.ORDERS, req.params.id);
+    if (!order) return res.status(404).json({ success: false, error: 'Order not found' });
+    if (String(order.customer_id) !== String(req.user.id) && req.user.role !== 'superadmin') {
+      return res.status(403).json({ success: false, error: 'Forbidden' });
+    }
+    if (['completed', 'cancelled'].includes(order.status)) {
+      return res.status(400).json({ success: false, error: `Order is already ${order.status}` });
+    }
+
+    const store = await Store.findById(order.store_id).catch(() => null);
+    const updated = {
+      ...order,
+      status: 'cancelled',
+      cancel_reason: String(req.body.reason || 'Cancelled by customer').trim(),
+      updated_at: new Date().toISOString()
+    };
+    await upsertDoc(COLLECTIONS.ORDERS, order.id, updated);
+    emitOrderEvent('order_status_updated', updated, store?.owner_id);
+
+    if (store?.owner_id) {
+      sendPushToUser({
+        userId: store.owner_id,
+        title: `Order ${updated.order_no} Cancelled`,
+        body: `${updated.customer_name} cancelled this order.`,
+        data: { type: 'order_cancelled', orderId: updated.id }
+      }).catch(() => {});
+    }
+
+    return res.json({ success: true, order: updated });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 7. Shopkeeper 1-Click Selling Bill Creation from Customer Order (pushes Invoice PDF to Customer)
+router.post('/:id/bill', requireAuth, async (req, res) => {
+  try {
+    const order = await getById(COLLECTIONS.ORDERS, req.params.id);
+    if (!order) return res.status(404).json({ success: false, error: 'Order not found' });
+    const store = await Store.findById(order.store_id);
+    if (req.user.role !== 'superadmin' && String(store?.owner_id) !== String(req.user.id)) {
+      return res.status(403).json({ success: false, error: 'Only the store owner can generate a bill' });
+    }
+
+    const billItems = (Array.isArray(req.body.items) && req.body.items.length ? req.body.items : order.items).map((it) => ({
+      name: it.name,
+      hsn: it.hsn || '9997',
+      qty: it.qty,
+      rate: it.rate ?? it.price,
+      gst_rate: it.gst_rate ?? req.body.default_gst_rate ?? 0
+    }));
+
+    const bill = await saveBillRecord({
+      kind: 'selling',
+      store,
+      ownerId: store.owner_id || req.user.id,
+      existingId: order.bill_id || undefined,
+      payload: {
+        order_id: order.id,
+        customer_id: order.customer_id,
+        customer_name: req.body.customer_name || order.customer_name,
+        customer_gstin: req.body.customer_gstin || '',
+        customer_phone: order.customer_phone,
+        customer_address: order.delivery_address,
+        payment_mode: req.body.payment_mode || order.payment_method,
+        payment_status: req.body.payment_status || 'paid',
+        notes: req.body.notes || `Bill for Order ${order.order_no}`,
+        items: billItems
+      }
+    });
+
+    const nextStatus = req.body.mark_completed ? 'completed' : (order.status === 'pending' ? 'accepted' : order.status);
+    const updatedOrder = {
+      ...order,
+      status: nextStatus,
+      bill_id: bill.id,
+      bill_no: bill.invoice_no,
+      updated_at: new Date().toISOString()
+    };
+    await upsertDoc(COLLECTIONS.ORDERS, order.id, updatedOrder);
+
+    emitOrderEvent('order_bill_received', { ...updatedOrder, bill }, store?.owner_id);
+    sendPushToUser({
+      userId: order.customer_id,
+      title: `Bill Received: ${bill.invoice_no}`,
+      body: `${store.name} issued Tax Invoice (${bill.invoice_no}) for Rs. ${bill.grand_total}.`,
+      data: { type: 'order_bill_received', orderId: order.id, billId: bill.id }
+    }).catch(() => {});
+
+    return res.status(201).json({ success: true, bill, order: updatedOrder });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 8. Order Summary PDF
+router.get('/:id/pdf', requireAuthOrQueryToken, async (req, res) => {
+  try {
+    const order = await getById(COLLECTIONS.ORDERS, req.params.id);
+    if (!order) return res.status(404).json({ success: false, error: 'Order not found' });
+    const store = await Store.findById(order.store_id).catch(() => null);
+    const isAllowed =
+      req.user.role === 'superadmin' ||
+      String(order.customer_id) === String(req.user.id) ||
+      String(store?.owner_id) === String(req.user.id);
+    if (!isAllowed) return res.status(403).json({ success: false, error: 'Forbidden' });
+
+    const buf = await generateOrderPdf(order, store);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="Order-${order.order_no || order.id}.pdf"`);
+    res.setHeader('Content-Length', buf.length);
+    return res.send(buf);
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 9. Customer Bill PDF Received from Shopkeeper
+router.get('/:id/bill/pdf', requireAuthOrQueryToken, async (req, res) => {
+  try {
+    const order = await getById(COLLECTIONS.ORDERS, req.params.id);
+    if (!order) return res.status(404).json({ success: false, error: 'Order not found' });
+    if (!order.bill_id) return res.status(404).json({ success: false, error: 'Shopkeeper has not issued a bill for this order yet' });
+    const store = await Store.findById(order.store_id).catch(() => null);
+    const isAllowed =
+      req.user.role === 'superadmin' ||
+      String(order.customer_id) === String(req.user.id) ||
+      String(store?.owner_id) === String(req.user.id);
+    if (!isAllowed) return res.status(403).json({ success: false, error: 'Forbidden' });
+
+    const bill = await getById(COLLECTIONS.SELLING_BILLS, order.bill_id);
+    if (!bill) return res.status(404).json({ success: false, error: 'Bill record not found' });
+
+    const buf = await generateBillPdf(bill, store, 'selling');
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="Bill-${bill.invoice_no || bill.id}.pdf"`);
+    res.setHeader('Content-Length', buf.length);
+    return res.send(buf);
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+module.exports = router;
