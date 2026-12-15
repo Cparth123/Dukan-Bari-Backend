@@ -21,16 +21,16 @@
       "email": "test@test.com",
       "phone": "9876543210",
       "phone_number": "9876543210",
-      "full_name": "test",
-      "name": "test",
+      "full_name": "ERP Updated Shopkeeper",
+      "name": "ERP Updated Shopkeeper",
       "role": "dukandar",
       "address": "",
       "latitude": null,
       "longitude": null,
       "avatar_url": null,
-      "password_hash": "$2a$10$znTenVZMT0LadzyN54.O8.5yNgoFVKL/ZZhibvWIXaMqe.n5Qnoyq",
+      "password_hash": "$2a$10$mDfBJn0SMSDwuubZKOdbD.iewJ8K7fLlWtOj2rDve9l6ivKN9e5Ay",
       "created_at": "2026-11-07T10:29:54.231207Z",
-      "updated_at": "2026-11-30T12:24:31.491Z",
+      "updated_at": "2026-12-15T11:50:29.216Z",
       "is_active": true,
       "deactivated_at": null,
       "deactivation_reason": null,
@@ -198,6 +198,26 @@
       "deactivated_at": null,
       "deactivation_reason": null,
       "created_at": "2026-12-11T09:40:48.482931Z"
+    },
+    "5d7f164d709a4ef6a8f4e60b2db207e0": {
+      "id": "5d7f164d709a4ef6a8f4e60b2db207e0",
+      "email": "erp_cust_1797334853269@example.com",
+      "phone": "9876500011",
+      "phone_number": "9876500011",
+      "full_name": "ERP Test Customer",
+      "name": "ERP Test Customer",
+      "role": "customer",
+      "address": "",
+      "latitude": null,
+      "longitude": null,
+      "avatar_url": null,
+      "password_hash": "$2a$10$RQdfMxgOwN6LWLjpcgMPZudbN.b3lz3yVOoO.ARcFlHH8.K/51aiC",
+      "is_active": true,
+      "account_status": "active",
+      "created_at": "2026-12-15T11:40:40.078795Z",
+      "updated_at": "2026-12-15T11:50:27.782Z",
+      "deactivated_at": null,
+      "deactivation_reason": null
     }
   },
   "stores": {
@@ -229,9 +249,12 @@
       "special_schedule_note": "",
       "state": "Gujarat",
       "description": "",
-      "updated_at": "2026-12-05T12:08:02.566Z",
+      "updated_at": "2026-12-15T11:50:28.992Z",
       "verification_status": "verified",
-      "is_verified": true
+      "is_verified": true,
+      "legal_name": "ERP Demo Kirana Pvt Ltd",
+      "gstin": "24ABCDE1234F1Z5",
+      "state_code": "24"
     },
     "7b4dd1962e4f488abdda5ae7dc3ffcb2": {
       "id": "7b4dd1962e4f488abdda5ae7dc3ffcb2",
@@ -1022,6 +1045,219 @@
       "app_type": "shopkeeper",
       "updated_at": "2026-12-11T11:00:59.124Z",
       "id": "69761d1137974725ba112414181d896a"
+    },
+    "fde6b8cac66c4bc3b650d82c77d49301": {
+      "user_id": "fde6b8cac66c4bc3b650d82c77d49301",
+      "push_token": "ExponentPushToken[verify-1796988593685]",
+      "platform": "android",
+      "app_type": "shopkeeper",
+      "updated_at": "2026-12-11T11:30:04.122Z",
+      "id": "fde6b8cac66c4bc3b650d82c77d49301"
+    },
+    "e085ed5ef6404a0d9be0c6609386c360": {
+      "user_id": "e085ed5ef6404a0d9be0c6609386c360",
+      "push_token": "ExponentPushToken[verify-1796988674784]",
+      "platform": "android",
+      "app_type": "shopkeeper",
+      "updated_at": "2026-12-11T11:31:22.369Z",
+      "id": "e085ed5ef6404a0d9be0c6609386c360"
+    },
+    "b18e9a6ca0b74325b0c3410370420123": {
+      "user_id": "b18e9a6ca0b74325b0c3410370420123",
+      "push_token": "ExponentPushToken[verify-1797333558843]",
+      "platform": "android",
+      "app_type": "shopkeeper",
+      "updated_at": "2026-12-15T11:19:35.967Z",
+      "id": "b18e9a6ca0b74325b0c3410370420123"
+    }
+  },
+  "store_analytics": {
+    "14aee3fec6fa4fa9ad5afcaf550245c5": {
+      "store_id": "14aee3fec6fa4fa9ad5afcaf550245c5",
+      "total_views": 1,
+      "total_clicks": 1,
+      "total_visits": 2,
+      "unique_visitors": 2,
+      "visitor_ids": [
+        "cust_test_1",
+        "::1"
+      ],
+      "daily_stats": {
+        "2026-12-15": {
+          "views": 1,
+          "clicks": 1
+        }
+      },
+      "updated_at": "2026-12-15T11:20:19.264Z",
+      "id": "14aee3fec6fa4fa9ad5afcaf550245c5"
+    }
+  },
+  "purchase_bills": {},
+  "selling_bills": {},
+  "expenses": {},
+  "gst_portal_submissions": {
+    "72aea614-b0c4-4021-8b17-1c63b9e68e47": {
+      "id": "72aea614-b0c4-4021-8b17-1c63b9e68e47",
+      "store_id": "b8a9307d3eb84ef5b78b9e6c17959581",
+      "gstin": "24ABCDE1234F1Z5",
+      "return_type": "GSTR-1",
+      "fp": "122026",
+      "mode": "offline_json_ready",
+      "status": "offline_json_ready",
+      "arn": null,
+      "note": "GSTR-1 official GSTN JSON payload validated and logged for Offline Utility / Portal Upload at https://www.gst.gov.in/ (GSP API keys not configured in .env).",
+      "created_at": "2026-12-15T11:41:04.880Z"
+    },
+    "708f6933-cc5c-4789-be69-7452af60d71c": {
+      "id": "708f6933-cc5c-4789-be69-7452af60d71c",
+      "store_id": "b8a9307d3eb84ef5b78b9e6c17959581",
+      "gstin": "24ABCDE1234F1Z5",
+      "return_type": "GSTR-1",
+      "fp": "122026",
+      "mode": "offline_json_ready",
+      "status": "offline_json_ready",
+      "arn": null,
+      "note": "GSTR-1 official GSTN JSON payload validated and logged for Offline Utility / Portal Upload at https://www.gst.gov.in/ (GSP API keys not configured in .env).",
+      "created_at": "2026-12-15T11:50:37.290Z"
+    }
+  },
+  "customer_addresses": {},
+  "orders": {
+    "6e84cebf-f3f3-4e0b-9d64-37b685a3f933": {
+      "id": "6e84cebf-f3f3-4e0b-9d64-37b685a3f933",
+      "order_no": "ORD-20261215-3753",
+      "customer_id": "5d7f164d709a4ef6a8f4e60b2db207e0",
+      "customer_name": "ERP Test Customer",
+      "customer_phone": "9876500011",
+      "delivery_address": "402 Varachha Main Rd, Surat, Gujarat - 395006",
+      "address_id": "02914b23-e354-48db-bc4a-e9dc04e5dabf",
+      "store_id": "b8a9307d3eb84ef5b78b9e6c17959581",
+      "store_name": "test",
+      "store_phone": "9876543210",
+      "items": [
+        {
+          "product_id": null,
+          "name": "Dairy Milk Silk",
+          "hsn": "9997",
+          "qty": 3,
+          "price": 100,
+          "gst_rate": 18,
+          "total": 300
+        }
+      ],
+      "subtotal": 300,
+      "gst_total": 54,
+      "grand_total": 354,
+      "payment_method": "Cash on Delivery / Store UPI",
+      "notes": "",
+      "status": "completed",
+      "cancel_reason": "",
+      "bill_id": "aaca30d3-dac7-44a3-a9bf-dc5d302c036d",
+      "bill_no": "INV-20261215-4152",
+      "created_at": "2026-12-15T11:41:08.018Z",
+      "updated_at": "2026-12-15T11:41:08.852Z"
+    },
+    "f6e369e9-95fb-49af-91de-585ab85ea34d": {
+      "id": "f6e369e9-95fb-49af-91de-585ab85ea34d",
+      "order_no": "ORD-20261215-5448",
+      "customer_id": "5d7f164d709a4ef6a8f4e60b2db207e0",
+      "customer_name": "ERP Test Customer",
+      "customer_phone": "9876500011",
+      "delivery_address": "Store Pickup / Local Delivery",
+      "address_id": null,
+      "store_id": "b8a9307d3eb84ef5b78b9e6c17959581",
+      "store_name": "test",
+      "store_phone": "9876543210",
+      "items": [
+        {
+          "product_id": null,
+          "name": "Temp Cancel Item",
+          "hsn": "9997",
+          "qty": 1,
+          "price": 50,
+          "gst_rate": 0,
+          "total": 50
+        }
+      ],
+      "subtotal": 50,
+      "gst_total": 0,
+      "grand_total": 50,
+      "payment_method": "Cash on Delivery / Store UPI",
+      "notes": "",
+      "status": "cancelled",
+      "cancel_reason": "Testing cancel",
+      "bill_id": null,
+      "bill_no": null,
+      "created_at": "2026-12-15T11:41:10.315Z",
+      "updated_at": "2026-12-15T11:41:10.823Z"
+    },
+    "72f3c37e-ed4b-4fc2-905e-1fd2970361b2": {
+      "id": "72f3c37e-ed4b-4fc2-905e-1fd2970361b2",
+      "order_no": "ORD-20261215-3809",
+      "customer_id": "5d7f164d709a4ef6a8f4e60b2db207e0",
+      "customer_name": "ERP Test Customer",
+      "customer_phone": "9876500011",
+      "delivery_address": "402 Varachha Main Rd, Surat, Gujarat - 395006",
+      "address_id": "7eaafd75-8f30-4f3b-b4d8-3ebb7c2372d4",
+      "store_id": "b8a9307d3eb84ef5b78b9e6c17959581",
+      "store_name": "test",
+      "store_phone": "9876543210",
+      "items": [
+        {
+          "product_id": null,
+          "name": "Dairy Milk Silk",
+          "hsn": "9997",
+          "qty": 3,
+          "price": 100,
+          "gst_rate": 18,
+          "total": 300
+        }
+      ],
+      "subtotal": 300,
+      "gst_total": 54,
+      "grand_total": 354,
+      "payment_method": "Cash on Delivery / Store UPI",
+      "notes": "",
+      "status": "completed",
+      "cancel_reason": "",
+      "bill_id": "0aa8d990-06b9-4366-ba04-cd5f0fed195a",
+      "bill_no": "INV-20261215-1516",
+      "created_at": "2026-12-15T11:50:38.620Z",
+      "updated_at": "2026-12-15T11:50:39.703Z"
+    },
+    "a2b4cc46-166b-4907-a1bc-4b76f6eb2361": {
+      "id": "a2b4cc46-166b-4907-a1bc-4b76f6eb2361",
+      "order_no": "ORD-20261215-7017",
+      "customer_id": "5d7f164d709a4ef6a8f4e60b2db207e0",
+      "customer_name": "ERP Test Customer",
+      "customer_phone": "9876500011",
+      "delivery_address": "Store Pickup / Local Delivery",
+      "address_id": null,
+      "store_id": "b8a9307d3eb84ef5b78b9e6c17959581",
+      "store_name": "test",
+      "store_phone": "9876543210",
+      "items": [
+        {
+          "product_id": null,
+          "name": "Temp Cancel Item",
+          "hsn": "9997",
+          "qty": 1,
+          "price": 50,
+          "gst_rate": 0,
+          "total": 50
+        }
+      ],
+      "subtotal": 50,
+      "gst_total": 0,
+      "grand_total": 50,
+      "payment_method": "Cash on Delivery / Store UPI",
+      "notes": "",
+      "status": "cancelled",
+      "cancel_reason": "Testing cancel",
+      "bill_id": null,
+      "bill_no": null,
+      "created_at": "2026-12-15T11:50:40.335Z",
+      "updated_at": "2026-12-15T11:50:40.689Z"
     }
   }
 }
