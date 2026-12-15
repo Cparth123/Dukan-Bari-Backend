@@ -2526,6 +2526,62 @@ router.delete('/admin/products/:productId', requireAdminAccess, async (req, res)
   }
 });
 
+// Admin: Manage Platform Categories (Shops & Professional Service Providers)
+router.get('/admin/categories', requireAdminAccess, async (req, res) => {
+  try {
+    const { listCategories } = require('../services/categoryService');
+    const categories = await listCategories({ includeInactive: true });
+    return res.json({ success: true, count: categories.length, categories });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/admin/categories', requireAdminAccess, async (req, res) => {
+  try {
+    const { createCategory, listCategories } = require('../services/categoryService');
+    const category = await createCategory(req.body || {});
+    const categories = await listCategories({ includeInactive: false });
+    try {
+      const io = getIO();
+      io.emit('categories_updated', { category, categories });
+    } catch {}
+    return res.status(201).json({ success: true, category, categories });
+  } catch (err) {
+    return res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+router.put('/admin/categories/:id', requireAdminAccess, async (req, res) => {
+  try {
+    const { updateCategory, listCategories } = require('../services/categoryService');
+    const category = await updateCategory(req.params.id, req.body || {});
+    const categories = await listCategories({ includeInactive: false });
+    try {
+      const io = getIO();
+      io.emit('categories_updated', { category, categories });
+    } catch {}
+    return res.json({ success: true, category, categories });
+  } catch (err) {
+    return res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+router.delete('/admin/categories/:id', requireAdminAccess, async (req, res) => {
+  try {
+    const { deleteCategory, listCategories } = require('../services/categoryService');
+    await deleteCategory(req.params.id);
+    const categories = await listCategories({ includeInactive: false });
+    try {
+      const io = getIO();
+      io.emit('categories_updated', { deletedId: req.params.id, categories });
+    } catch {}
+    return res.json({ success: true, categories });
+  } catch (err) {
+    return res.status(400).json({ success: false, error: err.message });
+  }
+});
+
 // Register / Refresh Expo Push Token for Customer or Shopkeeper device
 router.post('/push-token', requireAuth, async (req, res) => {
   try {

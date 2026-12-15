@@ -71,12 +71,137 @@ router.get('/', optionalAuth, async (req, res) => {
   }
 });
 
+const { db } = require('../config/firebase');
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function formatDayKey(dateObj = new Date()) {
+  return dateObj.toISOString().slice(0, 10);
+}
+
+async function recordStoreAnalyticsEvent(storeId, eventType = 'view', visitorId = null) {
+  if (!storeId) return null;
+  const sid = String(storeId);
+  const ref = db.collection('store_analytics').doc(sid);
+  const doc = await ref.get().catch(() => ({ exists: false }));
+  const cur = doc.exists ? doc.data() : {};
+  const todayKey = formatDayKey();
+  const daily = { ...(cur.daily_stats || {}) };
+  const todayBucket = { views: 0, clicks: 0, ...(daily[todayKey] || {}) };
+
+  let totalViews = Number(cur.total_views || 0);
+  let totalClicks = Number(cur.total_clicks || 0);
+  const type = String(eventType || 'view').toLowerCase();
+
+  if (type === 'click' || type === 'chat_click' || type === 'call_click' || type === 'map_click') {
+    totalClicks += 1;
+    todayBucket.clicks += 1;
+  } else {
+    totalViews += 1;
+    todayBucket.views += 1;
+  }
+
+  daily[todayKey] = todayBucket;
+  const visitors = new Set(Array.isArray(cur.visitor_ids) ? cur.visitor_ids : []);
+  if (visitorId) visitors.add(String(visitorId));
+
+  const nextDoc = {
+    store_id: sid,
+    total_views: totalViews,
+    total_clicks: totalClicks,
+    total_visits: totalViews + totalClicks,
+    unique_visitors: visitors.size,
+    visitor_ids: Array.from(visitors).slice(-300),
+    daily_stats: daily,
+    updated_at: new Date().toISOString()
+  };
+
+  await ref.set(nextDoc).catch(() => {});
+
+  try {
+    const io = getIO();
+    io.to(`store:${sid}`).emit('store_analytics_updated', {
+      store_id: sid,
+      total_views: totalViews,
+      total_clicks: totalClicks,
+      total_visits: nextDoc.total_visits,
+      unique_visitors: nextDoc.unique_visitors
+    });
+  } catch {}
+
+  return nextDoc;
+}
+
+function buildAnalyticsResponse(storeId, rawDoc = {}) {
+  const daily = rawDoc.daily_stats || {};
+  const chartDays = [];
+  for (let i = 6; i >= 0; i -= 1) {
+    const d = new Date(Date.now() - i * DAY_MS);
+    const key = formatDayKey(d);
+    const label = d.toLocaleDateString('en-IN', { weekday: 'short' });
+    const bucket = daily[key] || { views: 0, clicks: 0 };
+    const views = Number(bucket.views || 0);
+    const clicks = Number(bucket.clicks || 0);
+    chartDays.push({
+      date: key,
+      label,
+      views,
+      clicks,
+      total: views + clicks
+    });
+  }
+  const totalViews = Number(rawDoc.total_views || 0);
+  const totalClicks = Number(rawDoc.total_clicks || 0);
+  return {
+    store_id: String(storeId),
+    total_views: totalViews,
+    total_clicks: totalClicks,
+    total_visits: totalViews + totalClicks,
+    unique_visitors: Number(rawDoc.unique_visitors || 0),
+    chart_days: chartDays,
+    updated_at: rawDoc.updated_at || null
+  };
+}
+
+// 1b. Track Store Visit or Click (Customer interaction telemetry)
+router.post('/:id/visit', optionalAuth, async (req, res) => {
+  try {
+    const visitorId = req.user?.id || req.body?.visitor_id || req.ip || null;
+    const eventType = req.body?.event_type || 'click';
+    const updated = await recordStoreAnalyticsEvent(req.params.id, eventType, visitorId);
+    return res.json({
+      success: true,
+      analytics: buildAnalyticsResponse(req.params.id, updated || {})
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 1c. Get Store Visit & Click Analytics (7-day breakdown + totals for Partner chart)
+router.get('/:id/analytics', async (req, res) => {
+  try {
+    const doc = await db.collection('store_analytics').doc(String(req.params.id)).get().catch(() => ({ exists: false }));
+    const raw = doc.exists ? doc.data() : {};
+    return res.json({
+      success: true,
+      analytics: buildAnalyticsResponse(req.params.id, raw)
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 // 2. Get Single Store Details & Catalog
-router.get('/:id', async (req, res) => {
+router.get('/:id', optionalAuth, async (req, res) => {
   try {
     const store = await Store.findById(req.params.id);
     if (!store) {
       return res.status(404).json({ success: false, error: 'Store not found' });
+    }
+
+    if (req.query.track_visit === 'true') {
+      const visitorId = req.user?.id || req.ip || null;
+      recordStoreAnalyticsEvent(store.id, 'view', visitorId).catch(() => {});
     }
 
     const includeModerated = req.query.include_moderated === 'true';

@@ -101,7 +101,31 @@ router.put('/:id', requireAuth, requireRole('dukandar', 'superadmin'), async (re
   }
 });
 
-// 5. Delete Product
+// 5. Quick Toggle Stock Status (In Stock / Out of Stock)
+router.patch('/:id/stock', requireAuth, requireRole('dukandar', 'superadmin'), async (req, res) => {
+  try {
+    const product = await Product.findById(req.params.id);
+    if (!product) return res.status(404).json({ success: false, error: 'Product not found' });
+
+    const nextStock = req.body?.in_stock !== undefined ? Boolean(req.body.in_stock) : !(product.in_stock !== false);
+    const updated = await Product.update(req.params.id, { in_stock: nextStock });
+
+    try {
+      const io = getIO();
+      const sid = String(updated?.store_id || product.store_id || '');
+      const ev = { storeId: sid, store_id: sid, product: updated };
+      io.emit('product_updated', ev);
+      io.to('radar').emit('product_updated', ev);
+      if (sid) io.to(`store:${sid}`).emit('product_updated', ev);
+    } catch {}
+
+    return res.json({ success: true, product: updated });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 6. Delete Product
 router.delete('/:id', requireAuth, requireRole('dukandar', 'superadmin'), async (req, res) => {
   try {
     const product = await Product.findById(req.params.id);
