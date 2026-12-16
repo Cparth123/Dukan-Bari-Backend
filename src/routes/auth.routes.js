@@ -266,6 +266,7 @@ function formatStorePayload(store) {
     latitude: store.latitude !== undefined && store.latitude !== null ? Number(store.latitude) : 21.1702,
     longitude: store.longitude !== undefined && store.longitude !== null ? Number(store.longitude) : 72.8311,
     is_live_open: store.is_live_open !== undefined ? Boolean(store.is_live_open) : true,
+    online_orders_enabled: store.online_orders_enabled !== undefined ? Boolean(store.online_orders_enabled) : true,
     rating: store.rating || 4.8,
     review_count: store.review_count || 0,
     banner_url: store.banner_url || null,
@@ -275,10 +276,35 @@ function formatStorePayload(store) {
   };
 }
 
-// 1. Register User (Customer or Dukandar)
+// Helper: Resolve Store & Subscription for dukandar OR team_member
+async function resolveMemberSession(user) {
+  let store = null;
+  let teamMember = null;
+  let subscriptionUser = user;
+
+  if (user.role === 'dukandar') {
+    store = await Store.findByOwnerId(user.id);
+  } else if (user.role === 'team_member') {
+    const erpData = require('../services/erpDataService');
+    const byUid = await erpData.listByField(erpData.COLLECTIONS.TEAM_MEMBERS, 'user_id', String(user.id)).catch(() => []);
+    const byEmail = byUid.length ? byUid : (user.email ? await erpData.listByField(erpData.COLLECTIONS.TEAM_MEMBERS, 'email', user.email).catch(() => []) : []);
+    teamMember = byEmail[0] || null;
+    const targetStoreId = teamMember?.store_id || user.store_id;
+    if (targetStoreId) {
+      store = await Store.findById(targetStoreId).catch(() => null);
+      if (store?.owner_id) {
+        subscriptionUser = await User.findById(store.owner_id).catch(() => user);
+      }
+    }
+  }
+  const subscription = await getUserSubscription(subscriptionUser, store);
+  return { store, teamMember, subscription };
+}
+
+// 1. Register User (Customer, Dukandar, or Team Member / Employee)
 router.post('/register', async (req, res) => {
   try {
-    const { email, phone, password, full_name, role, store_name, category, address } = req.body;
+    const { email, phone, password, full_name, role, store_name, category, address, store_id, post } = req.body;
 
     if (!email || !email.trim()) {
       return res.status(400).json({ success: false, error: 'Email address is required.' });
@@ -372,7 +398,7 @@ router.post('/register', async (req, res) => {
       passwordHash = await bcrypt.hash(password, 10);
     }
 
-    const assignedRole = role === 'dukandar' ? 'dukandar' : 'customer';
+    const assignedRole = role === 'dukandar' ? 'dukandar' : ((role === 'team_member' || role === 'employee') ? 'team_member' : 'customer');
 
     // Create user in Firebase
     const newUser = await User.create({
@@ -382,9 +408,13 @@ router.post('/register', async (req, res) => {
       full_name: full_name || 'Dukan Bari User',
       role: assignedRole
     });
+    if (store_id || post) {
+      await User.update(newUser.id, { store_id: store_id || null, post: post || 'Staff Member' }).catch(() => {});
+    }
 
-    // If Dukandar, automatically initialize their store record
+    // If Dukandar, automatically initialize their store record; if team_member, link to chosen store
     let store = null;
+    let teamMember = null;
     if (assignedRole === 'dukandar') {
       store = await Store.create({
         owner_id: newUser.id,
@@ -393,6 +423,27 @@ router.post('/register', async (req, res) => {
         address: address || '',
         phone: phone || ''
       });
+    } else if (assignedRole === 'team_member' && store_id) {
+      store = await Store.findById(store_id).catch(() => null);
+      if (store) {
+        const erpData = require('../services/erpDataService');
+        const { v4: uuidv4 } = require('uuid');
+        const mid = uuidv4();
+        teamMember = {
+          id: mid,
+          store_id: String(store.id),
+          owner_id: String(store.owner_id || ''),
+          user_id: String(newUser.id),
+          full_name: newUser.full_name,
+          email: cleanEmail,
+          phone: phone || '',
+          post: String(post || 'Staff Member').trim(),
+          is_active: true,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString()
+        };
+        await erpData.upsertDoc(erpData.COLLECTIONS.TEAM_MEMBERS, mid, teamMember).catch(() => {});
+      }
     }
 
     const token = generateToken(newUser);
@@ -408,9 +459,12 @@ router.post('/register', async (req, res) => {
         phone: newUser.phone,
         full_name: newUser.full_name,
         role: newUser.role,
+        post: post || teamMember?.post || null,
+        store_id: store?.id || store_id || null,
         avatar_url: newUser.avatar_url,
         created_at: newUser.created_at
       },
+      team_member: teamMember,
       store: formatStorePayload(store),
       subscription
     });
@@ -481,7 +535,7 @@ router.post('/login', async (req, res) => {
     }
 
     const token = generateToken(user);
-    let store = user.role === 'dukandar' ? await Store.findByOwnerId(user.id) : null;
+    let { store, teamMember, subscription } = await resolveMemberSession(user);
     if (user.role === 'dukandar' && !store) {
       try {
         store = await Store.create({
@@ -490,12 +544,11 @@ router.post('/login', async (req, res) => {
           category: 'Grocery',
           phone: user.phone || ''
         });
+        subscription = await getUserSubscription(user, store);
       } catch (storeErr) {
         console.warn('[Auth] Auto store init notice:', storeErr.message);
       }
     }
-
-    const subscription = await getUserSubscription(user, store);
 
     return res.json({
       success: true,
@@ -507,9 +560,12 @@ router.post('/login', async (req, res) => {
         phone: user.phone,
         full_name: user.full_name,
         role: user.role,
+        post: teamMember?.post || user.post || null,
+        store_id: store?.id || user.store_id || null,
         avatar_url: user.avatar_url,
         created_at: user.created_at
       },
+      team_member: teamMember,
       store: formatStorePayload(store),
       subscription
     });
@@ -785,11 +841,7 @@ router.get('/me', requireAuth, async (req, res) => {
       });
     }
 
-    let store = null;
-    if (user.role === 'dukandar') {
-      store = await Store.findByOwnerId(user.id);
-    }
-    const subscription = await getUserSubscription(user, store);
+    const { store, teamMember, subscription } = await resolveMemberSession(user);
 
     return res.json({
       success: true,
@@ -799,12 +851,15 @@ router.get('/me', requireAuth, async (req, res) => {
         phone: user.phone,
         full_name: user.full_name,
         role: user.role,
+        post: teamMember?.post || user.post || null,
+        store_id: store?.id || user.store_id || null,
         address: user.address || '',
         latitude: user.latitude,
         longitude: user.longitude,
         avatar_url: user.avatar_url,
         created_at: user.created_at
       },
+      team_member: teamMember,
       store: formatStorePayload(store),
       subscription
     });
@@ -817,7 +872,7 @@ router.get('/me', requireAuth, async (req, res) => {
 router.put('/profile', requireAuth, async (req, res) => {
   try {
     const userId = req.user.id;
-    const { full_name, phone, address, latitude, longitude, avatar_url, store_name, category, banner_url, logo_url } = req.body;
+    const { full_name, phone, address, latitude, longitude, avatar_url, store_name, category, banner_url, logo_url, online_orders_enabled } = req.body;
 
     const updates = {};
     if (full_name !== undefined) updates.full_name = String(full_name).trim();
@@ -850,6 +905,7 @@ router.put('/profile', requireAuth, async (req, res) => {
         if (phone !== undefined) storeUpdates.phone = String(phone).trim();
         if (latitude !== undefined) storeUpdates.latitude = Number(latitude);
         if (longitude !== undefined) storeUpdates.longitude = Number(longitude);
+        if (online_orders_enabled !== undefined) storeUpdates.online_orders_enabled = Boolean(online_orders_enabled);
         if (banner_url !== undefined) {
           storeUpdates.banner_url = banner_url;
           if (store.banner_url && store.banner_url !== banner_url) {
@@ -2597,6 +2653,47 @@ router.post('/push-token', requireAuth, async (req, res) => {
       appType: app_type || (req.user.role === 'dukandar' ? 'shopkeeper' : 'customer'),
     });
     return res.json({ success: true, token: saved });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// Send / Verify Test Push Notification on Customer & Shopkeeper App
+router.post('/test-push', requireAuth, async (req, res) => {
+  try {
+    const targetUserId = (req.user.role === 'superadmin' && req.body?.user_id) ? String(req.body.user_id) : String(req.user.id);
+    const { getPushTokenForUser, sendPushToUser } = require('../services/pushService');
+    const token = await getPushTokenForUser(targetUserId);
+    const title = req.body?.title || 'LocalSetu Push Test';
+    const body = req.body?.body || `Real-time push notification verified at ${new Date().toLocaleTimeString('en-IN')}.`;
+
+    const pushResult = await sendPushToUser({
+      userId: targetUserId,
+      title,
+      body,
+      data: { type: 'test_push', testedAt: new Date().toISOString() },
+    });
+
+    let socketEmitted = false;
+    try {
+      const io = getIO();
+      io.to(`user:${targetUserId}`).emit('test_notification', {
+        title,
+        body,
+        user_id: targetUserId,
+        sent_at: new Date().toISOString(),
+      });
+      socketEmitted = true;
+    } catch {}
+
+    return res.json({
+      success: true,
+      user_id: targetUserId,
+      has_expo_token: Boolean(token && String(token).startsWith('ExponentPushToken[')),
+      token_preview: token ? `${String(token).slice(0, 26)}...` : null,
+      push_result: pushResult,
+      socket_emitted: socketEmitted,
+    });
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });
   }

@@ -8,6 +8,7 @@ const {
   buildGstr1Payload,
   buildGstr2Payload,
   buildGstr3bPayload,
+  buildGstGovSheetCsv,
   getGstPortalStatus,
   submitToGstPortal,
   getDefaultFp,
@@ -33,9 +34,9 @@ const {
   saveExpenseRecord
 } = require('../services/erpDataService');
 
-function sendPdf(res, buffer, filename) {
+function sendPdf(res, buffer, filename, inline = false) {
   res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Disposition', `inline; filename="${filename}"`);
+  res.setHeader('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename="${filename}"`);
   res.setHeader('Content-Length', buffer.length);
   return res.send(buffer);
 }
@@ -82,7 +83,7 @@ router.put('/store-profile', requireAuth, async (req, res) => {
     const storeUpdates = {};
     const storeFields = [
       'name', 'legal_name', 'category', 'business_offering_type', 'address', 'state',
-      'city', 'pincode', 'phone', 'whatsapp_number', 'description',
+      'city', 'pincode', 'phone', 'whatsapp_number', 'description', 'online_orders_enabled',
       'standard_open_time', 'standard_close_time', 'invoice_prefix', 'pan', 'logo_url', 'banner_url'
     ];
     for (const f of storeFields) {
@@ -577,6 +578,27 @@ router.get('/gst/:type/download-json', requireAuthOrQueryToken, async (req, res)
     res.setHeader('Content-Type', 'application/json');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     return res.send(JSON.stringify(computed.data, null, 2));
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/gst/:type/sheet', requireAuthOrQueryToken, async (req, res) => {
+  try {
+    const resolved = await resolveAuthorizedStore(req);
+    if (resolved.error) return res.status(resolved.status).json({ success: false, error: resolved.error });
+    const computed = await computeGstData(req.params.type, resolved.store, {
+      fp: req.query.fp,
+      from: req.query.from,
+      to: req.query.to
+    });
+    if (!computed) return res.status(400).json({ success: false, error: 'Invalid GST return type' });
+
+    const csv = buildGstGovSheetCsv(computed);
+    const filename = `${computed.returnType.replace('-', '')}_GOV_SHEET_${computed.data.gstin}_${computed.fp}.csv`;
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    return res.send(`\uFEFF${csv}`);
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });
   }

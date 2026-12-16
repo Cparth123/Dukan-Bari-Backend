@@ -33,6 +33,7 @@ class StoreModel {
       special_schedule_date: data.special_schedule_date || data.specialScheduleDate || '',
       special_schedule_note: data.special_schedule_note || data.specialScheduleNote || '',
       is_live_open: data.is_live_open !== undefined ? Boolean(data.is_live_open) : (data.isLiveOpen !== undefined ? Boolean(data.isLiveOpen) : true),
+      online_orders_enabled: data.online_orders_enabled !== undefined ? Boolean(data.online_orders_enabled) : (data.onlineOrdersEnabled !== undefined ? Boolean(data.onlineOrdersEnabled) : true),
       rating: typeof data.rating === 'number' ? data.rating : (parseFloat(data.rating) || 4.5),
       review_count: parseInt(data.review_count || data.reviewCount, 10) || 0,
       banner_url: data.banner_url || data.bannerUrl || null,
@@ -76,6 +77,9 @@ class StoreModel {
       latitude: s.latitude,
       longitude: s.longitude,
       is_live_open: s.isLiveOpen,
+      online_orders_enabled: s.onlineOrdersEnabled !== undefined && s.onlineOrdersEnabled !== null
+        ? Boolean(s.onlineOrdersEnabled)
+        : (cached.online_orders_enabled !== undefined ? Boolean(cached.online_orders_enabled) : true),
       rating: s.rating !== undefined && s.rating !== null ? s.rating : (cached.rating || 4.8),
       review_count: s.reviewCount !== undefined && s.reviewCount !== null ? s.reviewCount : (cached.review_count || 0),
       banner_url: s.bannerUrl !== undefined && s.bannerUrl !== null ? s.bannerUrl : (cached.banner_url || null),
@@ -119,6 +123,7 @@ class StoreModel {
             latitude
             longitude
             isLiveOpen
+            onlineOrdersEnabled
             rating
             reviewCount
             bannerUrl
@@ -180,6 +185,7 @@ class StoreModel {
             latitude
             longitude
             isLiveOpen
+            onlineOrdersEnabled
             rating
             reviewCount
             bannerUrl
@@ -333,6 +339,7 @@ class StoreModel {
       if (updates.latitude !== undefined) dataPayload.latitude = parseFloat(updates.latitude);
       if (updates.longitude !== undefined) dataPayload.longitude = parseFloat(updates.longitude);
       if (updates.is_live_open !== undefined) dataPayload.isLiveOpen = Boolean(updates.is_live_open);
+      if (updates.online_orders_enabled !== undefined) dataPayload.onlineOrdersEnabled = Boolean(updates.online_orders_enabled);
       if (updates.rating !== undefined) dataPayload.rating = parseFloat(updates.rating);
       if (updates.review_count !== undefined) dataPayload.reviewCount = parseInt(updates.review_count, 10);
       if (updates.banner_url !== undefined || updates.bannerUrl !== undefined) {
@@ -402,6 +409,7 @@ class StoreModel {
             latitude
             longitude
             isLiveOpen
+            onlineOrdersEnabled
             rating
             reviewCount
             bannerUrl

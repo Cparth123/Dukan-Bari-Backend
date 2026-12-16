@@ -619,6 +619,107 @@ async function submitToGstPortal({ store, returnType, fp, payload, authToken = n
   };
 }
 
+function csvEscape(v) {
+  const s = String(v === undefined || v === null ? '' : v);
+  if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+  return s;
+}
+
+function buildGstGovSheetCsv({ returnType, data, fp }) {
+  const rows = [];
+  const pushRow = (cols = []) => rows.push(cols.map(csvEscape).join(','));
+
+  if (returnType === 'GSTR-1') {
+    pushRow(['GOVERNMENT OF INDIA - GST PORTAL RETURN SHEET (FORM GSTR-1)']);
+    pushRow(['GSTIN', data.gstin || '', 'Legal/Trade Name', data.legal_name || '', 'Return Period (FP)', fp || data.fp || '', 'Aggregate Turnover', data.gt || 0]);
+    pushRow([]);
+
+    pushRow(['TABLE 4 - B2B REGISTERED TAXABLE OUTWARD SUPPLIES']);
+    pushRow(['GSTIN/UIN of Recipient', 'Invoice Number', 'Invoice Date', 'Invoice Value', 'Place Of Supply', 'Reverse Charge', 'Invoice Type', 'Rate (%)', 'Taxable Value', 'Central Tax (CGST)', 'State/UT Tax (SGST)', 'Integrated Tax (IGST)', 'Cess Amount']);
+    for (const party of data.b2b || []) {
+      for (const inv of party.inv || []) {
+        for (const it of inv.itms || []) {
+          const det = it.itm_det || {};
+          pushRow([
+            party.ctin,
+            inv.inum,
+            inv.idt,
+            inv.val,
+            inv.pos,
+            inv.rchrg || 'N',
+            inv.inv_typ || 'R',
+            det.rt ?? 0,
+            det.txval ?? 0,
+            det.camt ?? 0,
+            det.samt ?? 0,
+            det.iamt ?? 0,
+            det.csamt ?? 0
+          ]);
+        }
+      }
+    }
+    pushRow([]);
+
+    pushRow(['TABLE 7 - B2CS TAXABLE OUTWARD SUPPLIES (OTHER THAN B2B)']);
+    pushRow(['Supply Type', 'Type', 'Place Of Supply', 'Rate (%)', 'Taxable Value', 'Central Tax (CGST)', 'State/UT Tax (SGST)', 'Integrated Tax (IGST)', 'Cess Amount']);
+    for (const row of data.b2cs || []) {
+      pushRow([row.sply_ty, row.typ || 'OE', row.pos, row.rt, row.txval, row.camt, row.samt, row.iamt, row.csamt || 0]);
+    }
+    pushRow([]);
+
+    pushRow(['TABLE 12 - HSN-WISE SUMMARY OF OUTWARD SUPPLIES']);
+    pushRow(['Sl No', 'HSN / SAC', 'Description', 'UQC', 'Total Quantity', 'Total Value', 'Taxable Value', 'Integrated Tax', 'Central Tax', 'State/UT Tax', 'Cess Amount']);
+    for (const h of data.hsn?.data || []) {
+      pushRow([h.num, h.hsn_sc, h.desc, h.uqc, h.qty, h.val, h.txval, h.iamt, h.camt, h.samt, h.csamt || 0]);
+    }
+  } else if (returnType === 'GSTR-2') {
+    pushRow(['GOVERNMENT OF INDIA - GST INWARD & ITC REGISTER SHEET (FORM GSTR-2 / 2B RECONCILIATION)']);
+    pushRow(['GSTIN', data.gstin || '', 'Legal/Trade Name', data.legal_name || '', 'Return Period (FP)', fp || data.fp || '', 'Eligible ITC Total', data.summary?.total_eligible_itc || 0]);
+    pushRow([]);
+
+    pushRow(['PART A - REGISTERED B2B INWARD SUPPLIES (ITC ELIGIBLE)']);
+    pushRow(['Supplier GSTIN', 'Supplier Name', 'Invoice / Bill No', 'Date', 'Total Invoice Value', 'Place Of Supply', 'Taxable Value', 'IGST', 'CGST', 'SGST', 'ITC Eligible']);
+    for (const r of data.docdata?.b2b || []) {
+      pushRow([r.ctin, r.supplier_name, r.inum, r.idt, r.val, r.pos, r.txval, r.iamt, r.camt, r.samt, r.itc_avl]);
+    }
+    pushRow([]);
+
+    pushRow(['PART B - UNREGISTERED INWARD SUPPLIES (NO ITC)']);
+    pushRow(['Supplier GSTIN', 'Supplier Name', 'Invoice / Bill No', 'Date', 'Total Value', 'Place Of Supply', 'Taxable Value', 'IGST', 'CGST', 'SGST', 'ITC Eligible']);
+    for (const r of data.docdata?.unregistered_inward || []) {
+      pushRow([r.ctin, r.supplier_name, r.inum, r.idt, r.val, r.pos, r.txval, r.iamt, r.camt, r.samt, r.itc_avl]);
+    }
+  } else {
+    const sup = data.sup_details?.osup_det || {};
+    const itc = data.itc_elg?.itc_net || {};
+    const pmt = data.tax_pmt?.tx_py?.[0] || {};
+    pushRow(['GOVERNMENT OF INDIA - FORM GSTR-3B SUMMARY SHEET']);
+    pushRow(['GSTIN', data.gstin || '', 'Legal/Trade Name', data.legal_name || '', 'Return Period (FP)', fp || data.ret_period || '']);
+    pushRow([]);
+
+    pushRow(['TABLE 3.1 - DETAILS OF OUTWARD SUPPLIES AND INWARD SUPPLIES LIABLE TO REVERSE CHARGE']);
+    pushRow(['Nature of Supplies', 'Total Taxable Value', 'Integrated Tax (IGST)', 'Central Tax (CGST)', 'State/UT Tax (SGST)', 'Cess']);
+    pushRow(['(a) Outward taxable supplies (other than zero rated, nil rated and exempted)', sup.txval || 0, sup.iamt || 0, sup.camt || 0, sup.samt || 0, 0]);
+    pushRow(['(b) Outward taxable supplies (zero rated)', 0, 0, 0, 0, 0]);
+    pushRow(['(c) Other outward supplies (Nil rated, exempted)', 0, 0, 0, 0, 0]);
+    pushRow([]);
+
+    pushRow(['TABLE 4 - ELIGIBLE INPUT TAX CREDIT (ITC)']);
+    pushRow(['Details', 'Integrated Tax (IGST)', 'Central Tax (CGST)', 'State/UT Tax (SGST)', 'Cess']);
+    pushRow(['(A) All other ITC (Net ITC Available)', itc.iamt || 0, itc.camt || 0, itc.samt || 0, 0]);
+    pushRow([]);
+
+    pushRow(['TABLE 6.1 - PAYMENT OF TAX (NET CASH / LEDGER LIABILITY)']);
+    pushRow(['Description', 'Output Tax Payable', 'Paid through ITC', 'Net Tax Payable in Cash']);
+    pushRow(['Integrated Tax (IGST)', data.summary?.output_igst || 0, data.summary?.itc_igst || 0, pmt.igst?.tx || data.summary?.net_igst_payable || 0]);
+    pushRow(['Central Tax (CGST)', data.summary?.output_cgst || 0, data.summary?.itc_cgst || 0, pmt.cgst?.tx || data.summary?.net_cgst_payable || 0]);
+    pushRow(['State/UT Tax (SGST)', data.summary?.output_sgst || 0, data.summary?.itc_sgst || 0, pmt.sgst?.tx || data.summary?.net_sgst_payable || 0]);
+    pushRow(['TOTAL NET TAX PAYABLE', data.summary?.total_output_tax || 0, data.summary?.total_eligible_itc || 0, data.summary?.total_net_tax_payable || 0]);
+  }
+
+  return rows.join('\r\n');
+}
+
 module.exports = {
   STATE_CODES,
   round2,
@@ -632,6 +733,7 @@ module.exports = {
   buildGstr1Payload,
   buildGstr2Payload,
   buildGstr3bPayload,
+  buildGstGovSheetCsv,
   getGstPortalStatus,
   submitToGstPortal
 };

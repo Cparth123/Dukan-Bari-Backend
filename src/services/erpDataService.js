@@ -14,7 +14,11 @@ const COLLECTIONS = {
   EXPENSES: 'expenses',
   ADDRESSES: 'customer_addresses',
   ORDERS: 'orders',
-  GST_SUBMISSIONS: 'gst_portal_submissions'
+  GST_SUBMISSIONS: 'gst_portal_submissions',
+  DELIVERY_BOYS: 'delivery_boys',
+  MEETINGS: 'meetings',
+  TEAM_MEMBERS: 'team_members',
+  TEAM_TASKS: 'team_tasks'
 };
 
 function normUuid(v) {
@@ -133,7 +137,7 @@ function mapAddressFromSql(r) {
 
 function mapOrderFromSql(r) {
   return {
-    id: r.id,
+    id: toUUID(r.id) || r.id,
     order_no: r.orderNo,
     customer_id: r.customerId,
     customer_name: r.customerName,
@@ -153,6 +157,86 @@ function mapOrderFromSql(r) {
     cancel_reason: r.cancelReason || '',
     bill_id: r.billId || null,
     bill_no: r.billNo || null,
+    delivery_boy_id: r.deliveryBoyId || null,
+    delivery_boy_name: r.deliveryBoyName || '',
+    delivery_boy_phone: r.deliveryBoyPhone || '',
+    rider_lat: r.riderLat !== undefined && r.riderLat !== null ? Number(r.riderLat) : null,
+    rider_lng: r.riderLng !== undefined && r.riderLng !== null ? Number(r.riderLng) : null,
+    rider_updated_at: r.riderUpdatedAt || null,
+    delivery_lat: r.deliveryLat !== undefined && r.deliveryLat !== null ? Number(r.deliveryLat) : null,
+    delivery_lng: r.deliveryLng !== undefined && r.deliveryLng !== null ? Number(r.deliveryLng) : null,
+    created_at: r.createdAt || new Date().toISOString(),
+    updated_at: r.updatedAt || r.createdAt || new Date().toISOString()
+  };
+}
+
+function mapDeliveryBoyFromSql(r) {
+  return {
+    id: toUUID(r.id) || r.id,
+    store_id: r.storeId,
+    name: r.name,
+    phone: r.phone,
+    vehicle_no: r.vehicleNo || '',
+    vehicle_type: r.vehicleType || 'Bike',
+    is_available: r.isAvailable !== false,
+    created_at: r.createdAt || new Date().toISOString(),
+    updated_at: r.updatedAt || r.createdAt || new Date().toISOString()
+  };
+}
+
+function mapMeetingFromSql(r) {
+  return {
+    id: toUUID(r.id) || r.id,
+    title: r.title,
+    organizer_id: r.organizerId,
+    organizer_name: r.organizerName,
+    organizer_role: r.organizerRole,
+    store_id: r.storeId || null,
+    store_name: r.storeName || '',
+    client_id: r.clientId,
+    client_name: r.clientName,
+    client_email: r.clientEmail || '',
+    client_phone: r.clientPhone || '',
+    scheduled_date: r.scheduledDate,
+    scheduled_time: r.scheduledTime,
+    meeting_mode: r.meetingMode || 'Video Call',
+    meeting_link: r.meetingLink || '',
+    agenda: r.agenda || '',
+    status: r.status || 'scheduled',
+    created_at: r.createdAt || new Date().toISOString(),
+    updated_at: r.updatedAt || r.createdAt || new Date().toISOString()
+  };
+}
+
+function mapTeamMemberFromSql(r) {
+  return {
+    id: toUUID(r.id) || r.id,
+    store_id: r.storeId,
+    owner_id: r.ownerId,
+    user_id: r.userId || null,
+    full_name: r.fullName,
+    email: r.email,
+    phone: r.phone || '',
+    post: r.post || 'Staff Member',
+    is_active: r.isActive !== false,
+    created_at: r.createdAt || new Date().toISOString(),
+    updated_at: r.updatedAt || r.createdAt || new Date().toISOString()
+  };
+}
+
+function mapTeamTaskFromSql(r) {
+  return {
+    id: toUUID(r.id) || r.id,
+    store_id: r.storeId,
+    assigned_to_id: r.assignedToId,
+    assigned_to_name: r.assignedToName,
+    assigned_to_post: r.assignedToPost || '',
+    created_by_id: r.createdById,
+    title: r.title,
+    description: r.description || '',
+    priority: r.priority || 'medium',
+    due_date: r.dueDate || '',
+    status: r.status || 'pending',
     created_at: r.createdAt || new Date().toISOString(),
     updated_at: r.updatedAt || r.createdAt || new Date().toISOString()
   };
@@ -292,7 +376,83 @@ async function syncDocToSql(collection, doc) {
           status: doc.status || 'pending',
           cancelReason: doc.cancel_reason || '',
           billId: doc.bill_id ? String(doc.bill_id) : null,
-          billNo: doc.bill_no ? String(doc.bill_no) : null
+          billNo: doc.bill_no ? String(doc.bill_no) : null,
+          deliveryBoyId: doc.delivery_boy_id ? String(doc.delivery_boy_id) : null,
+          deliveryBoyName: doc.delivery_boy_name ? String(doc.delivery_boy_name) : null,
+          deliveryBoyPhone: doc.delivery_boy_phone ? String(doc.delivery_boy_phone) : null,
+          riderLat: doc.rider_lat !== null && doc.rider_lat !== undefined ? Number(doc.rider_lat) : null,
+          riderLng: doc.rider_lng !== null && doc.rider_lng !== undefined ? Number(doc.rider_lng) : null,
+          riderUpdatedAt: doc.rider_updated_at ? String(doc.rider_updated_at) : null,
+          deliveryLat: doc.delivery_lat !== null && doc.delivery_lat !== undefined ? Number(doc.delivery_lat) : null,
+          deliveryLng: doc.delivery_lng !== null && doc.delivery_lng !== undefined ? Number(doc.delivery_lng) : null
+        }
+      });
+    } else if (collection === COLLECTIONS.DELIVERY_BOYS) {
+      const m = `mutation UpsertDeliveryBoy($data: DeliveryBoy_Data!) { deliveryBoy_upsert(data: $data) }`;
+      await executeDataConnect(m, {
+        data: {
+          id,
+          storeId: toUUID(doc.store_id) || String(doc.store_id),
+          name: String(doc.name || 'Rider'),
+          phone: String(doc.phone || ''),
+          vehicleNo: doc.vehicle_no || '',
+          vehicleType: doc.vehicle_type || 'Bike',
+          isAvailable: doc.is_available !== false
+        }
+      });
+    } else if (collection === COLLECTIONS.MEETINGS) {
+      const m = `mutation UpsertMeeting($data: Meeting_Data!) { meeting_upsert(data: $data) }`;
+      await executeDataConnect(m, {
+        data: {
+          id,
+          title: String(doc.title || 'Client Meeting'),
+          organizerId: toUUID(doc.organizer_id) || String(doc.organizer_id || ''),
+          organizerName: String(doc.organizer_name || 'Organizer'),
+          organizerRole: String(doc.organizer_role || 'dukandar'),
+          storeId: doc.store_id ? (toUUID(doc.store_id) || String(doc.store_id)) : null,
+          storeName: doc.store_name || '',
+          clientId: toUUID(doc.client_id) || String(doc.client_id || ''),
+          clientName: String(doc.client_name || 'Client'),
+          clientEmail: doc.client_email || '',
+          clientPhone: doc.client_phone || '',
+          scheduledDate: String(doc.scheduled_date || ''),
+          scheduledTime: String(doc.scheduled_time || ''),
+          meetingMode: String(doc.meeting_mode || 'Video Call'),
+          meetingLink: doc.meeting_link || '',
+          agenda: doc.agenda || '',
+          status: String(doc.status || 'scheduled')
+        }
+      });
+    } else if (collection === COLLECTIONS.TEAM_MEMBERS) {
+      const m = `mutation UpsertTeamMember($data: TeamMember_Data!) { teamMember_upsert(data: $data) }`;
+      await executeDataConnect(m, {
+        data: {
+          id,
+          storeId: toUUID(doc.store_id) || String(doc.store_id || ''),
+          ownerId: toUUID(doc.owner_id) || String(doc.owner_id || ''),
+          userId: doc.user_id ? (toUUID(doc.user_id) || String(doc.user_id)) : null,
+          fullName: String(doc.full_name || 'Employee'),
+          email: String(doc.email || '').toLowerCase(),
+          phone: doc.phone || '',
+          post: String(doc.post || 'Staff Member'),
+          isActive: doc.is_active !== false
+        }
+      });
+    } else if (collection === COLLECTIONS.TEAM_TASKS) {
+      const m = `mutation UpsertTeamTask($data: TeamTask_Data!) { teamTask_upsert(data: $data) }`;
+      await executeDataConnect(m, {
+        data: {
+          id,
+          storeId: toUUID(doc.store_id) || String(doc.store_id || ''),
+          assignedToId: toUUID(doc.assigned_to_id) || String(doc.assigned_to_id || ''),
+          assignedToName: String(doc.assigned_to_name || 'Employee'),
+          assignedToPost: doc.assigned_to_post || '',
+          createdById: toUUID(doc.created_by_id) || String(doc.created_by_id || ''),
+          title: String(doc.title || 'Task'),
+          description: doc.description || '',
+          priority: String(doc.priority || 'medium'),
+          dueDate: doc.due_date || '',
+          status: String(doc.status || 'pending')
         }
       });
     } else if (collection === COLLECTIONS.GST_SUBMISSIONS) {
@@ -348,7 +508,58 @@ async function listByField(collection, field, value, sortField = 'created_at') {
       varName = field === 'store_id' ? 'storeId' : 'customerId';
       listKey = 'customerOrders';
       mapper = mapOrderFromSql;
-      query = `query Q($${varName}: UUID!) { customerOrders(where: { ${varName}: { eq: $${varName} } }, orderBy: [{ createdAt: DESC }]) { id orderNo customerId customerName customerPhone deliveryAddress addressId storeId storeName storePhone itemsJson subtotal gstTotal grandTotal paymentMethod notes status cancelReason billId billNo createdAt updatedAt } }`;
+      query = `query Q($${varName}: UUID!) { customerOrders(where: { ${varName}: { eq: $${varName} } }, orderBy: [{ createdAt: DESC }]) { id orderNo customerId customerName customerPhone deliveryAddress addressId storeId storeName storePhone itemsJson subtotal gstTotal grandTotal paymentMethod notes status cancelReason billId billNo deliveryBoyId deliveryBoyName deliveryBoyPhone riderLat riderLng riderUpdatedAt deliveryLat deliveryLng createdAt updatedAt } }`;
+    } else if (collection === COLLECTIONS.DELIVERY_BOYS && field === 'store_id') {
+      mapper = mapDeliveryBoyFromSql;
+      const candidates = Array.from(new Set([String(value), toUUID(value), normUuid(value)].filter(Boolean)));
+      query = `query Q($vals: [String!]!) { deliveryBoys(where: { storeId: { in: $vals } }, orderBy: [{ createdAt: DESC }]) { id storeId name phone vehicleNo vehicleType isAvailable createdAt updatedAt } }`;
+      const res = await executeDataConnect(query, { vals: candidates });
+      if (Array.isArray(res.data?.deliveryBoys)) {
+        const sqlRows = res.data.deliveryBoys.map(mapper);
+        await Promise.all(sqlRows.map((row) => db.collection(collection).doc(String(row.id)).set(row, { merge: true }).catch(() => { })));
+        return sqlRows;
+      }
+    } else if (collection === COLLECTIONS.MEETINGS && (field === 'client_id' || field === 'organizer_id' || field === 'store_id')) {
+      varName = field === 'client_id' ? 'clientId' : (field === 'organizer_id' ? 'organizerId' : 'storeId');
+      mapper = mapMeetingFromSql;
+      const candidates = Array.from(new Set([String(value), toUUID(value), normUuid(value)].filter(Boolean)));
+      query = `query Q($vals: [String!]!) { meetings(where: { ${varName}: { in: $vals } }, orderBy: [{ createdAt: DESC }]) { id title organizerId organizerName organizerRole storeId storeName clientId clientName clientEmail clientPhone scheduledDate scheduledTime meetingMode meetingLink agenda status createdAt updatedAt } }`;
+      const res = await executeDataConnect(query, { vals: candidates });
+      if (Array.isArray(res.data?.meetings)) {
+        const sqlRows = res.data.meetings.map(mapper);
+        await Promise.all(sqlRows.map((row) => db.collection(collection).doc(String(row.id)).set(row, { merge: true }).catch(() => { })));
+        return sqlRows;
+      }
+    } else if (collection === COLLECTIONS.TEAM_MEMBERS && (field === 'store_id' || field === 'user_id' || field === 'email')) {
+      mapper = mapTeamMemberFromSql;
+      if (field === 'email') {
+        query = `query Q($val: String!) { teamMembers(where: { email: { eq: $val } }, orderBy: [{ createdAt: DESC }]) { id storeId ownerId userId fullName email phone post isActive createdAt updatedAt } }`;
+        const res = await executeDataConnect(query, { val: String(value).toLowerCase().trim() });
+        if (Array.isArray(res.data?.teamMembers)) {
+          return res.data.teamMembers.map(mapper);
+        }
+      } else {
+        varName = field === 'store_id' ? 'storeId' : 'userId';
+        const candidates = Array.from(new Set([String(value), toUUID(value), normUuid(value)].filter(Boolean)));
+        query = `query Q($vals: [String!]!) { teamMembers(where: { ${varName}: { in: $vals } }, orderBy: [{ createdAt: DESC }]) { id storeId ownerId userId fullName email phone post isActive createdAt updatedAt } }`;
+        const res = await executeDataConnect(query, { vals: candidates });
+        if (Array.isArray(res.data?.teamMembers)) {
+          const sqlRows = res.data.teamMembers.map(mapper);
+          await Promise.all(sqlRows.map((row) => db.collection(collection).doc(String(row.id)).set(row, { merge: true }).catch(() => { })));
+          return sqlRows;
+        }
+      }
+    } else if (collection === COLLECTIONS.TEAM_TASKS && (field === 'store_id' || field === 'assigned_to_id')) {
+      varName = field === 'store_id' ? 'storeId' : 'assignedToId';
+      mapper = mapTeamTaskFromSql;
+      const candidates = Array.from(new Set([String(value), toUUID(value), normUuid(value)].filter(Boolean)));
+      query = `query Q($vals: [String!]!) { teamTasks(where: { ${varName}: { in: $vals } }, orderBy: [{ createdAt: DESC }]) { id storeId assignedToId assignedToName assignedToPost createdById title description priority dueDate status createdAt updatedAt } }`;
+      const res = await executeDataConnect(query, { vals: candidates });
+      if (Array.isArray(res.data?.teamTasks)) {
+        const sqlRows = res.data.teamTasks.map(mapper);
+        await Promise.all(sqlRows.map((row) => db.collection(collection).doc(String(row.id)).set(row, { merge: true }).catch(() => { })));
+        return sqlRows;
+      }
     } else if (collection === COLLECTIONS.GST_SUBMISSIONS && field === 'store_id') {
       listKey = 'gstPortalSubmissions';
       mapper = mapGstSubFromSql;
@@ -360,7 +571,7 @@ async function listByField(collection, field, value, sortField = 'created_at') {
       if (Array.isArray(res.data?.[listKey])) {
         const sqlRows = res.data[listKey].map(mapper);
         // Merge cache rows (sync & retain sort)
-        await Promise.all(sqlRows.map((row) => db.collection(collection).doc(String(row.id)).set(row, { merge: true }).catch(() => {})));
+        await Promise.all(sqlRows.map((row) => db.collection(collection).doc(String(row.id)).set(row, { merge: true }).catch(() => { })));
         return sqlRows.sort((a, b) => new Date(b[sortField] || b.created_at || 0) - new Date(a[sortField] || a.created_at || 0));
       }
     }
@@ -404,14 +615,30 @@ async function getById(collection, id) {
     } else if (collection === COLLECTIONS.ORDERS) {
       key = 'customerOrder';
       mapper = mapOrderFromSql;
-      query = `query Q($id: UUID!) { customerOrder(id: $id) { id orderNo customerId customerName customerPhone deliveryAddress addressId storeId storeName storePhone itemsJson subtotal gstTotal grandTotal paymentMethod notes status cancelReason billId billNo createdAt updatedAt } }`;
+      query = `query Q($id: UUID!) { customerOrder(id: $id) { id orderNo customerId customerName customerPhone deliveryAddress addressId storeId storeName storePhone itemsJson subtotal gstTotal grandTotal paymentMethod notes status cancelReason billId billNo deliveryBoyId deliveryBoyName deliveryBoyPhone riderLat riderLng riderUpdatedAt deliveryLat deliveryLng createdAt updatedAt } }`;
+    } else if (collection === COLLECTIONS.DELIVERY_BOYS) {
+      key = 'deliveryBoy';
+      mapper = mapDeliveryBoyFromSql;
+      query = `query Q($id: UUID!) { deliveryBoy(id: $id) { id storeId name phone vehicleNo vehicleType isAvailable createdAt updatedAt } }`;
+    } else if (collection === COLLECTIONS.MEETINGS) {
+      key = 'meeting';
+      mapper = mapMeetingFromSql;
+      query = `query Q($id: UUID!) { meeting(id: $id) { id title organizerId organizerName organizerRole storeId storeName clientId clientName clientEmail clientPhone scheduledDate scheduledTime meetingMode meetingLink agenda status createdAt updatedAt } }`;
+    } else if (collection === COLLECTIONS.TEAM_MEMBERS) {
+      key = 'teamMember';
+      mapper = mapTeamMemberFromSql;
+      query = `query Q($id: UUID!) { teamMember(id: $id) { id storeId ownerId userId fullName email phone post isActive createdAt updatedAt } }`;
+    } else if (collection === COLLECTIONS.TEAM_TASKS) {
+      key = 'teamTask';
+      mapper = mapTeamTaskFromSql;
+      query = `query Q($id: UUID!) { teamTask(id: $id) { id storeId assignedToId assignedToName assignedToPost createdById title description priority dueDate status createdAt updatedAt } }`;
     }
 
     if (query && key && mapper) {
       const res = await executeDataConnect(query, { id: uuidId });
       if (res.data?.[key]) {
         const mapped = mapper(res.data[key]);
-        await db.collection(collection).doc(String(mapped.id)).set(mapped, { merge: true }).catch(() => {});
+        await db.collection(collection).doc(String(mapped.id)).set(mapped, { merge: true }).catch(() => { });
         return mapped;
       }
     }
@@ -440,12 +667,17 @@ async function deleteDocById(collection, id) {
     else if (collection === COLLECTIONS.SELLING_BILLS) mut = `mutation D($id: UUID!) { sellingBill_delete(id: $id) }`;
     else if (collection === COLLECTIONS.EXPENSES) mut = `mutation D($id: UUID!) { expense_delete(id: $id) }`;
     else if (collection === COLLECTIONS.ADDRESSES) mut = `mutation D($id: UUID!) { customerAddress_delete(id: $id) }`;
+    else if (collection === COLLECTIONS.DELIVERY_BOYS) mut = `mutation D($id: UUID!) { deliveryBoy_delete(id: $id) }`;
+    else if (collection === COLLECTIONS.MEETINGS) mut = `mutation D($id: UUID!) { meeting_delete(id: $id) }`;
+    else if (collection === COLLECTIONS.TEAM_MEMBERS) mut = `mutation D($id: UUID!) { teamMember_delete(id: $id) }`;
+    else if (collection === COLLECTIONS.TEAM_TASKS) mut = `mutation D($id: UUID!) { teamTask_delete(id: $id) }`;
     if (mut) await executeDataConnect(mut, { id: uuidId });
   } catch (err) {
     console.warn(`[Firebase DataConnect] deleteDocById(${collection}) notice:`, err.message);
   }
-  await db.collection(collection).doc(String(id)).delete();
-  await db.collection(collection).doc(normUuid(id)).delete().catch(() => {});
+  await db.collection(collection).doc(String(id)).delete().catch(() => { });
+  await db.collection(collection).doc(toUUID(id)).delete().catch(() => { });
+  await db.collection(collection).doc(normUuid(id)).delete().catch(() => { });
 }
 
 async function resolveAuthorizedStore(req) {
@@ -579,10 +811,29 @@ async function saveExpenseRecord({ store, ownerId, payload = {}, existingId = nu
   return doc;
 }
 
+async function listAllMeetings() {
+  try {
+    const query = `query Q { meetings(orderBy: [{ createdAt: DESC }], limit: 200) { id title organizerId organizerName organizerRole storeId storeName clientId clientName clientEmail clientPhone scheduledDate scheduledTime meetingMode meetingLink agenda status createdAt updatedAt } }`;
+    const res = await executeDataConnect(query, {});
+    if (Array.isArray(res.data?.meetings)) {
+      const sqlRows = res.data.meetings.map(mapMeetingFromSql);
+      await Promise.all(sqlRows.map((row) => db.collection(COLLECTIONS.MEETINGS).doc(String(row.id)).set(row, { merge: true }).catch(() => { })));
+      return sqlRows;
+    }
+  } catch (err) {
+    console.warn('[Firebase DataConnect] listAllMeetings notice:', err.message);
+  }
+  const snap = await db.collection(COLLECTIONS.MEETINGS).get();
+  return snap.docs
+    .map((d) => ({ id: d.id, ...d.data() }))
+    .sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
+}
+
 module.exports = {
   COLLECTIONS,
   normUuid,
   listByField,
+  listAllMeetings,
   getById,
   upsertDoc,
   deleteDocById,

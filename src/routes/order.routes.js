@@ -12,11 +12,12 @@ const {
   listByField,
   getById,
   upsertDoc,
+  deleteDocById,
   generateSeqCode,
   saveBillRecord
 } = require('../services/erpDataService');
 
-const ALLOWED_ORDER_STATUSES = ['pending', 'accepted', 'preparing', 'ready', 'completed', 'cancelled'];
+const ALLOWED_ORDER_STATUSES = ['pending', 'accepted', 'preparing', 'ready', 'out_for_delivery', 'completed', 'cancelled'];
 
 function emitOrderEvent(event, order, storeOwnerId = null) {
   try {
@@ -39,6 +40,9 @@ router.post('/', requireAuth, async (req, res) => {
 
     const store = await Store.findById(storeId);
     if (!store) return res.status(404).json({ success: false, error: 'Store not found' });
+    if (store.online_orders_enabled === false) {
+      return res.status(400).json({ success: false, error: 'Online ordering is currently disabled for this store.' });
+    }
 
     const user = await User.findById(req.user.id).catch(() => null);
     let subtotal = 0;
@@ -64,6 +68,16 @@ router.post('/', requireAuth, async (req, res) => {
     });
 
     const grandTotal = round2(subtotal + gstTotal);
+    let deliveryLat = req.body.delivery_lat !== undefined ? Number(req.body.delivery_lat) : null;
+    let deliveryLng = req.body.delivery_lng !== undefined ? Number(req.body.delivery_lng) : null;
+    if ((deliveryLat === null || deliveryLng === null) && req.body.address_id) {
+      const addrDoc = await getById(COLLECTIONS.ADDRESSES, req.body.address_id).catch(() => null);
+      if (addrDoc) {
+        if (deliveryLat === null && addrDoc.latitude !== null && addrDoc.latitude !== undefined) deliveryLat = Number(addrDoc.latitude);
+        if (deliveryLng === null && addrDoc.longitude !== null && addrDoc.longitude !== undefined) deliveryLng = Number(addrDoc.longitude);
+      }
+    }
+
     const id = uuidv4();
     const nowIso = new Date().toISOString();
     const order = {
@@ -87,6 +101,14 @@ router.post('/', requireAuth, async (req, res) => {
       cancel_reason: '',
       bill_id: null,
       bill_no: null,
+      delivery_boy_id: null,
+      delivery_boy_name: '',
+      delivery_boy_phone: '',
+      rider_lat: store.latitude !== undefined && store.latitude !== null ? Number(store.latitude) : null,
+      rider_lng: store.longitude !== undefined && store.longitude !== null ? Number(store.longitude) : null,
+      rider_updated_at: null,
+      delivery_lat: Number.isFinite(deliveryLat) ? deliveryLat : null,
+      delivery_lng: Number.isFinite(deliveryLng) ? deliveryLng : null,
       created_at: nowIso,
       updated_at: nowIso
     };
@@ -129,6 +151,69 @@ router.get('/store/:storeId', requireAuth, async (req, res) => {
     }
     const orders = await listByField(COLLECTIONS.ORDERS, 'store_id', store.id, 'created_at');
     return res.json({ success: true, orders });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 3B. Delivery Boys Management (Shopkeeper / Partner)
+router.get('/delivery-boys/:storeId', requireAuth, async (req, res) => {
+  try {
+    const store = await Store.findById(req.params.storeId);
+    if (!store) return res.status(404).json({ success: false, error: 'Store not found' });
+    if (req.user.role !== 'superadmin' && String(store.owner_id) !== String(req.user.id)) {
+      return res.status(403).json({ success: false, error: 'Forbidden' });
+    }
+    const delivery_boys = await listByField(COLLECTIONS.DELIVERY_BOYS, 'store_id', store.id, 'created_at');
+    return res.json({ success: true, delivery_boys });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/delivery-boys', requireAuth, async (req, res) => {
+  try {
+    const storeId = req.body.store_id || req.body.storeId;
+    const store = storeId ? await Store.findById(storeId) : await Store.findByOwnerId(req.user.id);
+    if (!store) return res.status(404).json({ success: false, error: 'Store not found' });
+    if (req.user.role !== 'superadmin' && String(store.owner_id) !== String(req.user.id)) {
+      return res.status(403).json({ success: false, error: 'Forbidden' });
+    }
+    const name = String(req.body.name || '').trim();
+    const phone = String(req.body.phone || '').trim();
+    if (!name || !phone) {
+      return res.status(400).json({ success: false, error: 'Delivery boy name and phone are required' });
+    }
+    const id = uuidv4();
+    const nowIso = new Date().toISOString();
+    const delivery_boy = {
+      id,
+      store_id: String(store.id),
+      name,
+      phone,
+      vehicle_no: String(req.body.vehicle_no || '').trim().toUpperCase(),
+      vehicle_type: String(req.body.vehicle_type || 'Bike').trim(),
+      is_available: req.body.is_available !== false,
+      created_at: nowIso,
+      updated_at: nowIso
+    };
+    await upsertDoc(COLLECTIONS.DELIVERY_BOYS, id, delivery_boy);
+    return res.status(201).json({ success: true, delivery_boy });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.delete('/delivery-boys/:id', requireAuth, async (req, res) => {
+  try {
+    const existing = await getById(COLLECTIONS.DELIVERY_BOYS, req.params.id);
+    if (!existing) return res.status(404).json({ success: false, error: 'Delivery boy not found' });
+    const store = await Store.findById(existing.store_id).catch(() => null);
+    if (req.user.role !== 'superadmin' && String(store?.owner_id) !== String(req.user.id)) {
+      return res.status(403).json({ success: false, error: 'Forbidden' });
+    }
+    await deleteDocById(COLLECTIONS.DELIVERY_BOYS, req.params.id);
+    return res.json({ success: true, deleted_id: req.params.id });
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });
   }
@@ -182,6 +267,98 @@ router.patch('/:id/status', requireAuth, async (req, res) => {
       data: { type: 'order_status_updated', orderId: updated.id, status: nextStatus }
     }).catch(() => {});
 
+    return res.json({ success: true, order: updated });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 5B. Assign Delivery Boy (+ initial Rider coordinates & out_for_delivery)
+router.patch('/:id/assign-delivery', requireAuth, async (req, res) => {
+  try {
+    const order = await getById(COLLECTIONS.ORDERS, req.params.id);
+    if (!order) return res.status(404).json({ success: false, error: 'Order not found' });
+    const store = await Store.findById(order.store_id);
+    if (req.user.role !== 'superadmin' && String(store?.owner_id) !== String(req.user.id)) {
+      return res.status(403).json({ success: false, error: 'Only the store owner can assign delivery boys' });
+    }
+
+    let riderName = String(req.body.delivery_boy_name || '').trim();
+    let riderPhone = String(req.body.delivery_boy_phone || '').trim();
+    let riderId = req.body.delivery_boy_id ? String(req.body.delivery_boy_id) : null;
+
+    if (riderId) {
+      const dbBoy = await getById(COLLECTIONS.DELIVERY_BOYS, riderId).catch(() => null);
+      if (dbBoy) {
+        riderName = riderName || dbBoy.name;
+        riderPhone = riderPhone || dbBoy.phone;
+      }
+    }
+    if (!riderName) return res.status(400).json({ success: false, error: 'Delivery boy selection or name is required' });
+
+    const nowIso = new Date().toISOString();
+    const lat = req.body.rider_lat !== undefined ? Number(req.body.rider_lat) : (order.rider_lat ?? store?.latitude ?? 21.1702);
+    const lng = req.body.rider_lng !== undefined ? Number(req.body.rider_lng) : (order.rider_lng ?? store?.longitude ?? 72.8311);
+    const nextStatus = order.status === 'completed' ? 'completed' : 'out_for_delivery';
+
+    const updated = {
+      ...order,
+      status: nextStatus,
+      delivery_boy_id: riderId,
+      delivery_boy_name: riderName,
+      delivery_boy_phone: riderPhone,
+      rider_lat: Number.isFinite(lat) ? lat : order.rider_lat,
+      rider_lng: Number.isFinite(lng) ? lng : order.rider_lng,
+      rider_updated_at: nowIso,
+      updated_at: nowIso
+    };
+    await upsertDoc(COLLECTIONS.ORDERS, order.id, updated);
+    emitOrderEvent('order_status_updated', updated, store?.owner_id);
+    emitOrderEvent('order_rider_location', updated, store?.owner_id);
+
+    sendPushToUser({
+      userId: updated.customer_id,
+      title: `Order ${updated.order_no}: Out for Delivery`,
+      body: `${riderName}${riderPhone ? ` (${riderPhone})` : ''} is on the way from ${updated.store_name}. Track live!`,
+      data: { type: 'order_out_for_delivery', orderId: updated.id, riderName, riderPhone }
+    }).catch(() => {});
+
+    return res.json({ success: true, order: updated });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 5C. Live Rider Location Update (Real-time Socket.io tracking)
+router.patch('/:id/rider-location', requireAuth, async (req, res) => {
+  try {
+    const order = await getById(COLLECTIONS.ORDERS, req.params.id);
+    if (!order) return res.status(404).json({ success: false, error: 'Order not found' });
+    const store = await Store.findById(order.store_id).catch(() => null);
+    const isAllowed =
+      req.user.role === 'superadmin' ||
+      String(store?.owner_id) === String(req.user.id) ||
+      req.user.role === 'team_member';
+    if (!isAllowed) {
+      return res.status(403).json({ success: false, error: 'Only store partner or admin can broadcast rider GPS' });
+    }
+
+    const lat = Number(req.body.lat ?? req.body.rider_lat);
+    const lng = Number(req.body.lng ?? req.body.rider_lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+      return res.status(400).json({ success: false, error: 'Valid lat and lng coordinates are required' });
+    }
+
+    const nowIso = new Date().toISOString();
+    const updated = {
+      ...order,
+      rider_lat: lat,
+      rider_lng: lng,
+      rider_updated_at: nowIso,
+      updated_at: nowIso
+    };
+    await upsertDoc(COLLECTIONS.ORDERS, order.id, updated);
+    emitOrderEvent('order_rider_location', updated, store?.owner_id);
     return res.json({ success: true, order: updated });
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });
@@ -300,7 +477,7 @@ router.get('/:id/pdf', requireAuthOrQueryToken, async (req, res) => {
 
     const buf = await generateOrderPdf(order, store);
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `inline; filename="Order-${order.order_no || order.id}.pdf"`);
+    res.setHeader('Content-Disposition', `${req.query.inline === '1' ? 'inline' : 'attachment'}; filename="Order-${order.order_no || order.id}.pdf"`);
     res.setHeader('Content-Length', buf.length);
     return res.send(buf);
   } catch (err) {
@@ -326,7 +503,7 @@ router.get('/:id/bill/pdf', requireAuthOrQueryToken, async (req, res) => {
 
     const buf = await generateBillPdf(bill, store, 'selling');
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `inline; filename="Bill-${bill.invoice_no || bill.id}.pdf"`);
+    res.setHeader('Content-Disposition', `${req.query.inline === '1' ? 'inline' : 'attachment'}; filename="Bill-${bill.invoice_no || bill.id}.pdf"`);
     res.setHeader('Content-Length', buf.length);
     return res.send(buf);
   } catch (err) {
