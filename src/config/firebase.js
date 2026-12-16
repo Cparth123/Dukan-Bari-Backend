@@ -281,6 +281,26 @@ if (serviceAccount) {
   }
 }
 
+// Chained query helper so Firestore .where/.orderBy/.limit chains execute on real Firestore and mirror fallback to mockDb
+function buildChainQuery(realQuery, mockQuery) {
+  return {
+    where: (f, o, v) => buildChainQuery(realQuery.where(f, o, v), mockQuery.where(f, o, v)),
+    orderBy: (f, d) => buildChainQuery(realQuery.orderBy(f, d), mockQuery.orderBy(f, d)),
+    limit: (n) => buildChainQuery(realQuery.limit(n), mockQuery.limit(n)),
+    get: async () => {
+      try {
+        return await realQuery.get();
+      } catch (err) {
+        if (err.code === 5 || err.message?.includes('NOT_FOUND')) {
+          isMock = true;
+          return mockQuery.get();
+        }
+        throw err;
+      }
+    }
+  };
+}
+
 // Proxy wrapper that routes to live Firestore, or falls back to in-memory store if Firestore database instance is not provisioned
 const proxyDb = {
   collection: (name) => {
@@ -304,6 +324,7 @@ const proxyDb = {
             }
           },
           set: async (data, opt) => {
+            mockDb.collection(name).doc(id).set(data, opt).catch(() => {});
             try {
               return await realDoc.set(data, opt);
             } catch (err) {
@@ -316,6 +337,7 @@ const proxyDb = {
             }
           },
           update: async (data) => {
+            mockDb.collection(name).doc(id).update(data).catch(() => {});
             try {
               return await realDoc.update(data);
             } catch (err) {
@@ -327,6 +349,7 @@ const proxyDb = {
             }
           },
           delete: async () => {
+            mockDb.collection(name).doc(id).delete().catch(() => {});
             try {
               return await realDoc.delete();
             } catch (err) {
@@ -352,27 +375,14 @@ const proxyDb = {
               throw err;
             }
           },
-          where: (f2, op2, val2) => mockDb.collection(name).where(field, op, val).where(f2, op2, val2),
-          orderBy: (f, d) => mockDb.collection(name).where(field, op, val).orderBy(f, d),
-          limit: (n) => mockDb.collection(name).where(field, op, val).limit(n)
+          where: (f2, op2, val2) => buildChainQuery(realCol.where(field, op, val).where(f2, op2, val2), mockDb.collection(name).where(field, op, val).where(f2, op2, val2)),
+          orderBy: (f, d) => buildChainQuery(realCol.where(field, op, val).orderBy(f, d), mockDb.collection(name).where(field, op, val).orderBy(f, d)),
+          limit: (n) => buildChainQuery(realCol.where(field, op, val).limit(n), mockDb.collection(name).where(field, op, val).limit(n))
         };
       },
       orderBy: (field, dir) => {
         if (!liveDb || isMock) return mockDb.collection(name).orderBy(field, dir);
-        return {
-          limit: (n) => mockDb.collection(name).orderBy(field, dir).limit(n),
-          get: async () => {
-            try {
-              return await realCol.orderBy(field, dir).get();
-            } catch (err) {
-              if (err.code === 5 || err.message?.includes('NOT_FOUND')) {
-                isMock = true;
-                return mockDb.collection(name).orderBy(field, dir).get();
-              }
-              throw err;
-            }
-          }
-        };
+        return buildChainQuery(realCol.orderBy(field, dir), mockDb.collection(name).orderBy(field, dir));
       },
       limit: (n) => {
         if (!liveDb || isMock) return mockDb.collection(name).limit(n);

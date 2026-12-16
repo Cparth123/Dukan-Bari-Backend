@@ -103,7 +103,28 @@ function toUUID(str) {
   return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`.toLowerCase();
 }
 
+const QUERY_CACHE = new Map();
+const QUERY_CACHE_TTL_MS = 20000;
+let quotaCooldownUntil = 0;
+
 async function executeDataConnect(query, variables = {}) {
+  const isMutation = /^\s*mutation\b/i.test(String(query || ''));
+  if (isMutation) {
+    QUERY_CACHE.clear();
+  }
+
+  if (Date.now() < quotaCooldownUntil) {
+    return { data: null, errors: [{ message: 'DataConnect quota cooldown active (429)' }] };
+  }
+
+  const cacheKey = !isMutation ? `${query}|${JSON.stringify(variables || {})}` : null;
+  if (cacheKey) {
+    const cached = QUERY_CACHE.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.value;
+    }
+  }
+
   try {
     const token = await getAccessToken();
     if (!token) return { data: null, errors: [{ message: 'No access token' }] };
@@ -118,8 +139,15 @@ async function executeDataConnect(query, variables = {}) {
     });
 
     const json = await res.json();
+    if (res.status === 429 || json?.error?.code === 429 || json?.error?.status === 'RESOURCE_EXHAUSTED') {
+      quotaCooldownUntil = Date.now() + 3 * 60 * 1000;
+      console.warn('[DataConnect] Quota 429 RESOURCE_EXHAUSTED hit — pausing Data Connect REST calls for 3m (serving live Firestore + local DB seamlessly).');
+      return { data: null, errors: [{ message: json?.error?.message || 'Quota exceeded (429)' }] };
+    }
     if (json && Array.isArray(json.errors) && json.errors.length > 0) {
       console.error('[DataConnect] GraphQL errors:', JSON.stringify(json.errors));
+    } else if (cacheKey && json?.data) {
+      QUERY_CACHE.set(cacheKey, { expiresAt: Date.now() + QUERY_CACHE_TTL_MS, value: json });
     }
     return json;
   } catch (err) {
