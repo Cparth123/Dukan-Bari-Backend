@@ -276,14 +276,39 @@ function formatStorePayload(store) {
   };
 }
 
-// Helper: Resolve Store & Subscription for dukandar OR team_member
+// Helper: Resolve Store & Subscription for dukandar, team_member, OR delivery rider
 async function resolveMemberSession(user) {
   let store = null;
   let teamMember = null;
+  let riderProfile = null;
   let subscriptionUser = user;
 
   if (user.role === 'dukandar') {
     store = await Store.findByOwnerId(user.id);
+  } else if (user.role === 'rider' || user.role === 'delivery_boy') {
+    const erpData = require('../services/erpDataService');
+    const targetStoreId = user.store_id;
+    let boys = [];
+    if (targetStoreId) {
+      boys = await erpData.listByField(erpData.COLLECTIONS.DELIVERY_BOYS, 'store_id', String(targetStoreId)).catch(() => []);
+    } else {
+      const { db } = require('../config/firebase');
+      const snap = await db.collection(erpData.COLLECTIONS.DELIVERY_BOYS).get().catch(() => ({ docs: [] }));
+      boys = (snap.docs || []).map((d) => ({ id: d.id, ...d.data() }));
+    }
+    riderProfile =
+      boys.find((b) => user.delivery_boy_id && String(b.id) === String(user.delivery_boy_id)) ||
+      boys.find((b) => b.user_id && String(b.user_id) === String(user.id)) ||
+      boys.find((b) => user.email && b.email && String(b.email).toLowerCase() === String(user.email).toLowerCase()) ||
+      boys.find((b) => user.phone && b.phone && String(b.phone).replace(/\D/g, '') === String(user.phone).replace(/\D/g, '')) ||
+      null;
+    const resolvedStoreId = riderProfile?.store_id || targetStoreId;
+    if (resolvedStoreId) {
+      store = await Store.findById(resolvedStoreId).catch(() => null);
+      if (store?.owner_id) {
+        subscriptionUser = await User.findById(store.owner_id).catch(() => user);
+      }
+    }
   } else if (user.role === 'team_member') {
     const erpData = require('../services/erpDataService');
     const byUid = await erpData.listByField(erpData.COLLECTIONS.TEAM_MEMBERS, 'user_id', String(user.id)).catch(() => []);
@@ -298,7 +323,7 @@ async function resolveMemberSession(user) {
     }
   }
   const subscription = await getUserSubscription(subscriptionUser, store);
-  return { store, teamMember, subscription };
+  return { store, teamMember, riderProfile, subscription };
 }
 
 // 1. Register User (Customer, Dukandar, or Team Member / Employee)
@@ -535,7 +560,7 @@ router.post('/login', async (req, res) => {
     }
 
     const token = generateToken(user);
-    let { store, teamMember, subscription } = await resolveMemberSession(user);
+    let { store, teamMember, riderProfile, subscription } = await resolveMemberSession(user);
     if (user.role === 'dukandar' && !store) {
       try {
         store = await Store.create({
@@ -560,12 +585,14 @@ router.post('/login', async (req, res) => {
         phone: user.phone,
         full_name: user.full_name,
         role: user.role,
-        post: teamMember?.post || user.post || null,
+        post: teamMember?.post || user.post || (riderProfile ? 'Delivery Rider' : null),
         store_id: store?.id || user.store_id || null,
-        avatar_url: user.avatar_url,
+        delivery_boy_id: riderProfile?.id || user.delivery_boy_id || null,
+        avatar_url: riderProfile?.dp_url || user.avatar_url,
         created_at: user.created_at
       },
       team_member: teamMember,
+      rider_profile: riderProfile,
       store: formatStorePayload(store),
       subscription
     });
@@ -844,7 +871,7 @@ router.get('/me', requireAuth, async (req, res) => {
       });
     }
 
-    const { store, teamMember, subscription } = await resolveMemberSession(user);
+    const { store, teamMember, riderProfile, subscription } = await resolveMemberSession(user);
 
     return res.json({
       success: true,
@@ -854,15 +881,17 @@ router.get('/me', requireAuth, async (req, res) => {
         phone: user.phone,
         full_name: user.full_name,
         role: user.role,
-        post: teamMember?.post || user.post || null,
+        post: teamMember?.post || user.post || (riderProfile ? 'Delivery Rider' : null),
         store_id: store?.id || user.store_id || null,
+        delivery_boy_id: riderProfile?.id || user.delivery_boy_id || null,
         address: user.address || '',
         latitude: user.latitude,
         longitude: user.longitude,
-        avatar_url: user.avatar_url,
+        avatar_url: riderProfile?.dp_url || user.avatar_url,
         created_at: user.created_at
       },
       team_member: teamMember,
+      rider_profile: riderProfile,
       store: formatStorePayload(store),
       subscription
     });

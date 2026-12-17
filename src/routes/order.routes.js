@@ -1,4 +1,5 @@
 const express = require('express');
+const bcrypt = require('bcryptjs');
 const { v4: uuidv4 } = require('uuid');
 const router = express.Router();
 const { requireAuth, requireAuthOrQueryToken } = require('../middleware/auth');
@@ -40,6 +41,26 @@ async function canAccessStoreOrders(reqUser, store) {
     const members = await listByField(COLLECTIONS.TEAM_MEMBERS, 'store_id', store.id).catch(() => []);
     return members.some((m) => String(m.user_id) === String(reqUser.id) || (reqUser.email && String(m.email).toLowerCase() === String(reqUser.email).toLowerCase()));
   }
+  if (reqUser.role === 'rider' || reqUser.role === 'delivery_boy') {
+    if (reqUser.store_id && String(reqUser.store_id) === String(store.id)) return true;
+    const boys = await listByField(COLLECTIONS.DELIVERY_BOYS, 'store_id', store.id).catch(() => []);
+    return boys.some((b) =>
+      String(b.user_id) === String(reqUser.id) ||
+      (reqUser.delivery_boy_id && String(b.id) === String(reqUser.delivery_boy_id)) ||
+      (reqUser.email && b.email && String(b.email).toLowerCase() === String(reqUser.email).toLowerCase()) ||
+      (reqUser.phone && b.phone && String(b.phone).replace(/\D/g, '') === String(reqUser.phone).replace(/\D/g, ''))
+    );
+  }
+  return false;
+}
+
+function orderMatchesRider(order, user, riderProfile = null) {
+  if (!order || !user) return false;
+  if (riderProfile?.id && order.delivery_boy_id && String(order.delivery_boy_id) === String(riderProfile.id)) return true;
+  if (user.delivery_boy_id && order.delivery_boy_id && String(order.delivery_boy_id) === String(user.delivery_boy_id)) return true;
+  if (user.email && order.delivery_boy_email && String(order.delivery_boy_email).toLowerCase() === String(user.email).toLowerCase()) return true;
+  if (user.phone && order.delivery_boy_phone && String(order.delivery_boy_phone).replace(/\D/g, '') === String(user.phone).replace(/\D/g, '')) return true;
+  if (riderProfile?.phone && order.delivery_boy_phone && String(order.delivery_boy_phone).replace(/\D/g, '') === String(riderProfile.phone).replace(/\D/g, '')) return true;
   return false;
 }
 
@@ -210,18 +231,71 @@ router.post('/delivery-boys', requireAuth, async (req, res) => {
     }
     const name = String(req.body.name || '').trim();
     const phone = String(req.body.phone || '').trim();
+    const email = String(req.body.email || '').toLowerCase().trim();
+    const dpUrl = String(req.body.dp_url || req.body.avatar_url || '').trim();
+    const rawPassword = String(req.body.password || '').trim();
     if (!name || !phone) {
-      return res.status(400).json({ success: false, error: 'Delivery boy name and phone are required' });
+      return res.status(400).json({ success: false, error: 'Rider name and phone number are required' });
     }
+    if (email && !email.includes('@')) {
+      return res.status(400).json({ success: false, error: 'Please enter a valid rider email address' });
+    }
+
     const id = uuidv4();
     const nowIso = new Date().toISOString();
+    let userRecord = null;
+
+    // Create or link Rider Login User account when email or password is supplied
+    if (email) {
+      const existingUser = await User.findByEmail(email).catch(() => null);
+      if (existingUser && ['dukandar', 'superadmin'].includes(existingUser.role)) {
+        return res.status(400).json({ success: false, error: 'This email is already used by a Store Owner account' });
+      }
+      const loginPassword = rawPassword.length >= 6 ? rawPassword : (phone.replace(/\D/g, '').length >= 6 ? phone.replace(/\D/g, '').slice(-6) : '123456');
+      const passwordHash = await bcrypt.hash(loginPassword, 10);
+
+      if (existingUser) {
+        await User.update(existingUser.id, {
+          full_name: name,
+          phone: phone || existingUser.phone,
+          password_hash: rawPassword.length >= 6 ? passwordHash : existingUser.password_hash,
+          role: 'rider',
+          store_id: String(store.id),
+          delivery_boy_id: id,
+          post: 'Delivery Rider',
+          avatar_url: dpUrl || existingUser.avatar_url || null,
+          is_active: true,
+          account_status: 'active',
+        });
+        userRecord = await User.findById(existingUser.id);
+      } else {
+        userRecord = await User.create({
+          email,
+          phone,
+          password_hash: passwordHash,
+          full_name: name,
+          role: 'rider',
+          store_id: String(store.id),
+          delivery_boy_id: id,
+          post: 'Delivery Rider',
+          avatar_url: dpUrl || null,
+          is_active: true,
+          account_status: 'active',
+        });
+      }
+    }
+
     const delivery_boy = {
       id,
       store_id: String(store.id),
+      user_id: userRecord?.id ? String(userRecord.id) : null,
       name,
+      email,
       phone,
       vehicle_no: String(req.body.vehicle_no || '').trim().toUpperCase(),
       vehicle_type: String(req.body.vehicle_type || 'Bike').trim(),
+      dp_url: dpUrl || null,
+      avatar_url: dpUrl || null,
       is_available: req.body.is_available !== false,
       created_at: nowIso,
       updated_at: nowIso
@@ -229,7 +303,238 @@ router.post('/delivery-boys', requireAuth, async (req, res) => {
     await upsertDoc(COLLECTIONS.DELIVERY_BOYS, id, delivery_boy);
     return res.status(201).json({ success: true, delivery_boy });
   } catch (err) {
-    return res.status(500).json({ success: false, error: err.message });
+    return res.status(500).json({ success: false, error: sanitizeServerError(err, 500) });
+  }
+});
+
+async function handleUpdateDeliveryBoy(req, res) {
+  try {
+    const existing = await getById(COLLECTIONS.DELIVERY_BOYS, req.params.id);
+    if (!existing) return res.status(404).json({ success: false, error: 'Rider not found' });
+    const store = await Store.findById(existing.store_id).catch(() => null);
+    if (req.user.role !== 'superadmin' && String(store?.owner_id) !== String(req.user.id)) {
+      return res.status(403).json({ success: false, error: 'Forbidden' });
+    }
+
+    const name = req.body.name !== undefined ? String(req.body.name || '').trim() : existing.name;
+    const phone = req.body.phone !== undefined ? String(req.body.phone || '').trim() : existing.phone;
+    const email = req.body.email !== undefined ? String(req.body.email || '').toLowerCase().trim() : String(existing.email || '').toLowerCase().trim();
+    const vehicleType = req.body.vehicle_type !== undefined ? String(req.body.vehicle_type || 'Bike').trim() : (existing.vehicle_type || 'Bike');
+    const vehicleNo = req.body.vehicle_no !== undefined ? String(req.body.vehicle_no || '').trim().toUpperCase() : (existing.vehicle_no || '');
+    const dpUrl = req.body.dp_url !== undefined || req.body.avatar_url !== undefined
+      ? String(req.body.dp_url || req.body.avatar_url || '').trim() || null
+      : (existing.dp_url || existing.avatar_url || null);
+    const isAvailable = req.body.is_available !== undefined ? Boolean(req.body.is_available) : (existing.is_available !== false);
+    const rawPassword = String(req.body.password || '').trim();
+
+    if (!name || !phone) {
+      return res.status(400).json({ success: false, error: 'Rider name and phone number are required' });
+    }
+    if (email && !email.includes('@')) {
+      return res.status(400).json({ success: false, error: 'Please enter a valid rider email address' });
+    }
+
+    let userId = existing.user_id || null;
+    if (email || userId) {
+      let userRecord = userId ? await User.findById(userId).catch(() => null) : null;
+      if (!userRecord && email) {
+        userRecord = await User.findByEmail(email).catch(() => null);
+      }
+      if (userRecord && ['dukandar', 'superadmin'].includes(userRecord.role)) {
+        return res.status(400).json({ success: false, error: 'This email is already used by a Store Owner account' });
+      }
+      const passwordHash = rawPassword.length >= 6 ? await bcrypt.hash(rawPassword, 10) : null;
+      if (userRecord) {
+        const userPatch = {
+          full_name: name,
+          phone,
+          role: 'rider',
+          store_id: String(existing.store_id),
+          delivery_boy_id: String(existing.id),
+          post: 'Delivery Rider',
+          avatar_url: dpUrl || userRecord.avatar_url || null,
+          is_active: true,
+        };
+        if (email) userPatch.email = email;
+        if (passwordHash) userPatch.password_hash = passwordHash;
+        await User.update(userRecord.id, userPatch);
+        userId = String(userRecord.id);
+      } else if (email) {
+        const fallbackPass = rawPassword.length >= 6 ? rawPassword : (phone.replace(/\D/g, '').length >= 6 ? phone.replace(/\D/g, '').slice(-6) : '123456');
+        const createdUser = await User.create({
+          email,
+          phone,
+          password_hash: await bcrypt.hash(fallbackPass, 10),
+          full_name: name,
+          role: 'rider',
+          store_id: String(existing.store_id),
+          delivery_boy_id: String(existing.id),
+          post: 'Delivery Rider',
+          avatar_url: dpUrl || null,
+          is_active: true,
+          account_status: 'active',
+        });
+        userId = String(createdUser.id);
+      }
+    }
+
+    const updated = {
+      ...existing,
+      user_id: userId,
+      name,
+      email,
+      phone,
+      vehicle_no: vehicleNo,
+      vehicle_type: vehicleType,
+      dp_url: dpUrl,
+      avatar_url: dpUrl,
+      is_available: isAvailable,
+      updated_at: new Date().toISOString(),
+    };
+    await upsertDoc(COLLECTIONS.DELIVERY_BOYS, existing.id, updated);
+
+    // Sync active non-completed orders assigned to this rider
+    const storeOrders = await listByField(COLLECTIONS.ORDERS, 'store_id', existing.store_id).catch(() => []);
+    for (const ord of storeOrders) {
+      if (String(ord.delivery_boy_id) === String(existing.id) && !['completed', 'cancelled'].includes(ord.status)) {
+        const nextOrd = {
+          ...ord,
+          delivery_boy_name: name,
+          delivery_boy_phone: phone,
+          delivery_boy_email: email,
+          delivery_boy_dp: dpUrl,
+          delivery_boy_vehicle: vehicleNo || vehicleType,
+          updated_at: new Date().toISOString(),
+        };
+        await upsertDoc(COLLECTIONS.ORDERS, ord.id, nextOrd).catch(() => {});
+        emitOrderEvent('order_status_updated', nextOrd, store?.owner_id);
+      }
+    }
+
+    return res.json({ success: true, delivery_boy: updated });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: sanitizeServerError(err, 500) });
+  }
+}
+
+router.put('/delivery-boys/:id', requireAuth, handleUpdateDeliveryBoy);
+router.patch('/delivery-boys/:id', requireAuth, handleUpdateDeliveryBoy);
+
+// 3C. Rider's Assigned Orders & Live Location Streamer (Broadcasts to Shopkeeper + Customer)
+router.get('/rider/my', requireAuth, async (req, res) => {
+  try {
+    const storeId = req.query.storeId || req.user.store_id;
+    let store = storeId ? await Store.findById(storeId).catch(() => null) : null;
+    if (!store) {
+      return res.status(404).json({ success: false, error: 'Store not found for rider account' });
+    }
+    const boys = await listByField(COLLECTIONS.DELIVERY_BOYS, 'store_id', store.id).catch(() => []);
+    const riderProfile =
+      boys.find((b) => req.user.delivery_boy_id && String(b.id) === String(req.user.delivery_boy_id)) ||
+      boys.find((b) => b.user_id && String(b.user_id) === String(req.user.id)) ||
+      boys.find((b) => req.user.email && b.email && String(b.email).toLowerCase() === String(req.user.email).toLowerCase()) ||
+      boys.find((b) => req.user.phone && b.phone && String(b.phone).replace(/\D/g, '') === String(req.user.phone).replace(/\D/g, '')) ||
+      null;
+
+    const rawOrders = await listByField(COLLECTIONS.ORDERS, 'store_id', store.id, 'created_at');
+    const activeOrders = filterActiveOrders(rawOrders).map(sanitizeOrderForStore);
+    const assigned = req.user.role === 'dukandar' || req.user.role === 'superadmin'
+      ? activeOrders
+      : activeOrders.filter((ord) => orderMatchesRider(ord, req.user, riderProfile));
+
+    return res.json({ success: true, orders: assigned, rider_profile: riderProfile });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: sanitizeServerError(err, 500) });
+  }
+});
+
+router.patch('/rider/live-location', requireAuth, async (req, res) => {
+  try {
+    const lat = Number(req.body.lat ?? req.body.rider_lat);
+    const lng = Number(req.body.lng ?? req.body.rider_lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+      return res.status(400).json({ success: false, error: 'Valid GPS coordinates are required' });
+    }
+
+    const storeId = req.body.store_id || req.user.store_id;
+    let store = storeId ? await Store.findById(storeId).catch(() => null) : null;
+    if (!store && req.user.role === 'dukandar') {
+      store = await Store.findByOwnerId(req.user.id).catch(() => null);
+    }
+    if (!store) {
+      return res.status(404).json({ success: false, error: 'Store not found' });
+    }
+    if (!(await canAccessStoreOrders(req.user, store))) {
+      return res.status(403).json({ success: false, error: 'Forbidden' });
+    }
+
+    const boys = await listByField(COLLECTIONS.DELIVERY_BOYS, 'store_id', store.id).catch(() => []);
+    const riderProfile =
+      boys.find((b) => req.user.delivery_boy_id && String(b.id) === String(req.user.delivery_boy_id)) ||
+      boys.find((b) => b.user_id && String(b.user_id) === String(req.user.id)) ||
+      boys.find((b) => req.user.email && b.email && String(b.email).toLowerCase() === String(req.user.email).toLowerCase()) ||
+      boys.find((b) => req.user.phone && b.phone && String(b.phone).replace(/\D/g, '') === String(req.user.phone).replace(/\D/g, '')) ||
+      null;
+
+    const nowIso = new Date().toISOString();
+    if (riderProfile) {
+      await upsertDoc(COLLECTIONS.DELIVERY_BOYS, riderProfile.id, {
+        ...riderProfile,
+        last_lat: lat,
+        last_lng: lng,
+        last_location_at: nowIso,
+        updated_at: nowIso,
+      }).catch(() => {});
+    }
+
+    const rawOrders = await listByField(COLLECTIONS.ORDERS, 'store_id', store.id, 'created_at');
+    const targetOrders = rawOrders.filter((ord) => {
+      if (['completed', 'cancelled'].includes(ord.status)) return false;
+      if (req.body.order_id) return String(ord.id) === String(req.body.order_id);
+      if (req.user.role === 'rider' || req.user.role === 'delivery_boy') {
+        return orderMatchesRider(ord, req.user, riderProfile);
+      }
+      return ord.status === 'out_for_delivery';
+    });
+
+    const updatedOrders = [];
+    for (const ord of targetOrders) {
+      const updated = {
+        ...ord,
+        rider_lat: lat,
+        rider_lng: lng,
+        rider_updated_at: nowIso,
+        updated_at: nowIso,
+      };
+      await upsertDoc(COLLECTIONS.ORDERS, ord.id, updated);
+      emitOrderEvent('order_rider_location', updated, store.owner_id);
+      updatedOrders.push(sanitizeOrderForStore(updated));
+    }
+
+    try {
+      const io = getIO();
+      const riderLivePayload = {
+        store_id: String(store.id),
+        rider_id: riderProfile?.id || req.user.delivery_boy_id || req.user.id,
+        rider_name: riderProfile?.name || req.user.full_name,
+        lat,
+        lng,
+        updated_at: nowIso,
+      };
+      io.to(`store:${store.id}`).emit('rider_location_updated', riderLivePayload);
+      if (store.owner_id) io.to(`user:${store.owner_id}`).emit('rider_location_updated', riderLivePayload);
+    } catch {}
+
+    return res.json({
+      success: true,
+      updated_count: updatedOrders.length,
+      lat,
+      lng,
+      updated_at: nowIso,
+      orders: updatedOrders,
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: sanitizeServerError(err, 500) });
   }
 });
 
@@ -257,9 +562,10 @@ router.get('/:id', requireAuth, async (req, res) => {
     const isAllowed =
       req.user.role === 'superadmin' ||
       String(order.customer_id) === String(req.user.id) ||
-      String(store?.owner_id) === String(req.user.id);
+      (await canAccessStoreOrders(req.user, store));
     if (!isAllowed) return res.status(403).json({ success: false, error: 'Forbidden' });
-    return res.json({ success: true, order });
+    const safeOrder = String(order.customer_id) === String(req.user.id) ? order : sanitizeOrderForStore(order);
+    return res.json({ success: true, order: safeOrder });
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });
   }
@@ -314,6 +620,8 @@ router.patch('/:id/assign-delivery', requireAuth, async (req, res) => {
 
     let riderName = String(req.body.delivery_boy_name || '').trim();
     let riderPhone = String(req.body.delivery_boy_phone || '').trim();
+    let riderEmail = String(req.body.delivery_boy_email || '').trim();
+    let riderDp = req.body.delivery_boy_dp || null;
     let riderVehicle = String(req.body.delivery_boy_vehicle || '').trim();
     let riderId = req.body.delivery_boy_id ? String(req.body.delivery_boy_id) : null;
 
@@ -322,6 +630,8 @@ router.patch('/:id/assign-delivery', requireAuth, async (req, res) => {
       if (dbBoy) {
         riderName = riderName || dbBoy.name;
         riderPhone = riderPhone || dbBoy.phone;
+        riderEmail = riderEmail || dbBoy.email || '';
+        riderDp = riderDp || dbBoy.dp_url || dbBoy.avatar_url || null;
         riderVehicle = riderVehicle || dbBoy.vehicle_no || dbBoy.vehicle_type || '';
       }
     }
@@ -339,6 +649,8 @@ router.patch('/:id/assign-delivery', requireAuth, async (req, res) => {
       delivery_boy_id: riderId,
       delivery_boy_name: riderName,
       delivery_boy_phone: riderPhone,
+      delivery_boy_email: riderEmail,
+      delivery_boy_dp: riderDp,
       delivery_boy_vehicle: riderVehicle,
       delivery_otp: deliveryOtp,
       delivery_otp_generated_at: order.delivery_otp_generated_at || nowIso,
@@ -373,7 +685,9 @@ router.patch('/:id/rider-location', requireAuth, async (req, res) => {
     const isAllowed =
       req.user.role === 'superadmin' ||
       String(store?.owner_id) === String(req.user.id) ||
-      req.user.role === 'team_member';
+      req.user.role === 'team_member' ||
+      req.user.role === 'rider' ||
+      req.user.role === 'delivery_boy';
     if (!isAllowed) {
       return res.status(403).json({ success: false, error: 'Only store partner or admin can broadcast rider GPS' });
     }

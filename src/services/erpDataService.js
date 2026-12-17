@@ -515,7 +515,20 @@ async function listByField(collection, field, value, sortField = 'created_at') {
       query = `query Q($vals: [String!]!) { deliveryBoys(where: { storeId: { in: $vals } }, orderBy: [{ createdAt: DESC }]) { id storeId name phone vehicleNo vehicleType isAvailable createdAt updatedAt } }`;
       const res = await executeDataConnect(query, { vals: candidates });
       if (Array.isArray(res.data?.deliveryBoys)) {
-        const sqlRows = res.data.deliveryBoys.map(mapper);
+        let existingMap = new Map();
+        try {
+          const fsDocs = await Promise.all(
+            res.data.deliveryBoys.map((r) => db.collection(collection).doc(String(toUUID(r.id) || r.id)).get().catch(() => null))
+          );
+          fsDocs.forEach((d) => {
+            if (d && d.exists) existingMap.set(String(d.id), d.data() || {});
+          });
+        } catch { }
+        const sqlRows = res.data.deliveryBoys.map((r) => {
+          const mappedRow = mapper(r);
+          const extra = existingMap.get(String(mappedRow.id));
+          return extra ? { ...extra, ...mappedRow } : mappedRow;
+        });
         await Promise.all(sqlRows.map((row) => db.collection(collection).doc(String(row.id)).set(row, { merge: true }).catch(() => { })));
         return sqlRows;
       }

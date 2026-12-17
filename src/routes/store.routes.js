@@ -4,6 +4,29 @@ const { Store, Product, Review, User } = require('../models');
 const { requireAuth, requireRole, optionalAuth } = require('../middleware/auth');
 const { getIO } = require('../socket');
 const { deleteFromCloudinary } = require('../config/cloudinary');
+const { geocodePhysicalAddress } = require('../services/geoService');
+
+async function applyPhysicalAddressCoordinates(payload = {}, existingStore = null) {
+  const next = { ...payload };
+  const hasAddressField =
+    next.address !== undefined ||
+    next.city !== undefined ||
+    next.state !== undefined ||
+    next.pincode !== undefined;
+
+  if (next.geocode_from_address === true || (hasAddressField && next.geocode_from_address !== false && (next.latitude === undefined || next.longitude === undefined))) {
+    const geo = await geocodePhysicalAddress({
+      address: next.address ?? existingStore?.address ?? '',
+      city: next.city ?? existingStore?.city ?? '',
+      state: next.state ?? existingStore?.state ?? '',
+      pincode: next.pincode ?? existingStore?.pincode ?? '',
+    });
+    next.latitude = geo.latitude;
+    next.longitude = geo.longitude;
+  }
+  delete next.geocode_from_address;
+  return next;
+}
 
 async function resolveOwnerIdForAdminCreate(req) {
   if (req.body?.owner_id && req.body.owner_id !== 'superadmin_root') {
@@ -191,6 +214,23 @@ router.get('/:id/analytics', async (req, res) => {
   }
 });
 
+// 1c. Geocode Physical Store Address to Map Coordinates (No GPS needed)
+router.post('/geocode', requireAuth, async (req, res) => {
+  try {
+    const { address = '', city = '', state = '', pincode = '' } = req.body || {};
+    const geo = await geocodePhysicalAddress({ address, city, state, pincode });
+    return res.json({
+      success: true,
+      latitude: geo.latitude,
+      longitude: geo.longitude,
+      source: geo.source,
+      query: geo.query,
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: 'Unable to locate address on map.' });
+  }
+});
+
 // 2. Get Single Store Details & Catalog
 router.get('/:id', optionalAuth, async (req, res) => {
   try {
@@ -248,7 +288,8 @@ router.post('/', requireAuth, requireRole('dukandar', 'superadmin'), async (req,
 
     if (store) {
       // UPDATE existing store! Do NOT create a duplicate row!
-      const updated = await Store.update(store.id, req.body);
+      const updatePayload = await applyPhysicalAddressCoordinates(req.body, store);
+      const updated = await Store.update(store.id, updatePayload);
       try {
         const io = getIO();
         const ev = { storeId: String(store.id), store_id: String(store.id), store: updated };
@@ -262,8 +303,9 @@ router.post('/', requireAuth, requireRole('dukandar', 'superadmin'), async (req,
       ? await resolveOwnerIdForAdminCreate(req)
       : req.user.id;
 
+    const prepared = await applyPhysicalAddressCoordinates(req.body, null);
     const storeData = {
-      ...req.body,
+      ...prepared,
       owner_id: ownerId
     };
     const newStore = await Store.create(storeData);
@@ -297,7 +339,8 @@ router.put('/:id', requireAuth, requireRole('dukandar', 'superadmin'), async (re
       deleteFromCloudinary(store.logo_url).catch(() => {});
     }
 
-    const updated = await Store.update(req.params.id, req.body);
+    const nextData = await applyPhysicalAddressCoordinates(req.body, store);
+    const updated = await Store.update(req.params.id, nextData);
 
     try {
       const io = getIO();
