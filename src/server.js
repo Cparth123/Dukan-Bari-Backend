@@ -8,6 +8,8 @@ const cors = require('cors');
 const { initSocket } = require('./socket');
 const { db, isMock } = require('./config/firebase');
 const { securityHeaders, globalApiLimiter, authStrictLimiter } = require('./middleware/security');
+const { sanitizeServerError } = require('./utils/errorSanitizer');
+const { startOrderCleanupCron } = require('./services/orderCleanupService');
 
 // Route Handlers
 const authRoutes = require('./routes/auth.routes');
@@ -141,20 +143,22 @@ app.use((req, res, next) => {
   app.use('/api/jobs', jobsRoutes);
   app.use('/api/properties', propertyRoutes);
 
-  // 6. 404 Handler
+  // 6. 404 Handler (never expose internal route paths or HTTP methods to clients)
   app.use((req, res) => {
+    console.warn(`[404] ${req.method} ${req.originalUrl}`);
     res.status(404).json({
       success: false,
-      error: `API Route not found: ${req.method} ${req.originalUrl}`
+      error: 'Service temporarily unavailable. Please try again shortly.'
     });
   });
 
-  // 7. Global Error Handler
+  // 7. Global Error Handler (sanitize internal details before sending to clients)
   app.use((err, req, res, next) => {
     console.error('[Server Error]', err);
-    res.status(err.status || 500).json({
+    const status = err.status || 500;
+    res.status(status).json({
       success: false,
-      error: err.message || 'Internal server error'
+      error: sanitizeServerError(err?.message, status)
     });
   });
 
@@ -168,6 +172,7 @@ app.use((req, res, next) => {
       console.log(`   Database: ${isMock ? 'In-Memory / Local Mode' : 'Cloud Firestore'}`);
       console.log(`   Socket.io: Ready for live chat, bids & radar`);
       console.log('========================================================');
+      startOrderCleanupCron();
     });
   }
 

@@ -7,6 +7,8 @@ const { getIO } = require('../socket');
 const { sendPushToUser } = require('../services/pushService');
 const { round2 } = require('../services/gstService');
 const { generateBillPdf, generateOrderPdf } = require('../services/pdfService');
+const { filterActiveOrders } = require('../services/orderCleanupService');
+const { sanitizeServerError } = require('../utils/errorSanitizer');
 const {
   COLLECTIONS,
   listByField,
@@ -156,17 +158,18 @@ router.post('/', requireAuth, async (req, res) => {
   }
 });
 
-// 2. Customer Order History
+// 2. Customer Order History (only retains last 24 hours)
 router.get('/my', requireAuth, async (req, res) => {
   try {
-    const orders = await listByField(COLLECTIONS.ORDERS, 'customer_id', req.user.id, 'created_at');
+    const rawOrders = await listByField(COLLECTIONS.ORDERS, 'customer_id', req.user.id, 'created_at');
+    const orders = filterActiveOrders(rawOrders);
     return res.json({ success: true, orders });
   } catch (err) {
-    return res.status(500).json({ success: false, error: err.message });
+    return res.status(500).json({ success: false, error: sanitizeServerError(err, 500) });
   }
 });
 
-// 3. Shopkeeper Store Orders
+// 3. Shopkeeper Store Orders (only retains last 24 hours)
 router.get('/store/:storeId', requireAuth, async (req, res) => {
   try {
     const store = await Store.findById(req.params.storeId);
@@ -174,10 +177,11 @@ router.get('/store/:storeId', requireAuth, async (req, res) => {
     if (!(await canAccessStoreOrders(req.user, store))) {
       return res.status(403).json({ success: false, error: 'Forbidden' });
     }
-    const orders = (await listByField(COLLECTIONS.ORDERS, 'store_id', store.id, 'created_at')).map(sanitizeOrderForStore);
+    const rawOrders = await listByField(COLLECTIONS.ORDERS, 'store_id', store.id, 'created_at');
+    const orders = filterActiveOrders(rawOrders).map(sanitizeOrderForStore);
     return res.json({ success: true, orders });
   } catch (err) {
-    return res.status(500).json({ success: false, error: err.message });
+    return res.status(500).json({ success: false, error: sanitizeServerError(err, 500) });
   }
 });
 

@@ -688,6 +688,7 @@ async function deleteDocById(collection, id) {
     else if (collection === COLLECTIONS.EXPENSES) mut = `mutation D($id: UUID!) { expense_delete(id: $id) }`;
     else if (collection === COLLECTIONS.ADDRESSES) mut = `mutation D($id: UUID!) { customerAddress_delete(id: $id) }`;
     else if (collection === COLLECTIONS.DELIVERY_BOYS) mut = `mutation D($id: UUID!) { deliveryBoy_delete(id: $id) }`;
+    else if (collection === COLLECTIONS.ORDERS) mut = `mutation D($id: UUID!) { customerOrder_delete(id: $id) }`;
     else if (collection === COLLECTIONS.MEETINGS) mut = `mutation D($id: UUID!) { meeting_delete(id: $id) }`;
     else if (collection === COLLECTIONS.TEAM_MEMBERS) mut = `mutation D($id: UUID!) { teamMember_delete(id: $id) }`;
     else if (collection === COLLECTIONS.TEAM_TASKS) mut = `mutation D($id: UUID!) { teamTask_delete(id: $id) }`;
