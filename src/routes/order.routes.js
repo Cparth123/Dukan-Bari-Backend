@@ -91,6 +91,8 @@ router.post('/', requireAuth, async (req, res) => {
       store_id: String(store.id),
       store_name: store.name,
       store_phone: store.phone || '',
+      store_lat: store.latitude !== undefined && store.latitude !== null ? Number(store.latitude) : null,
+      store_lng: store.longitude !== undefined && store.longitude !== null ? Number(store.longitude) : null,
       items,
       subtotal,
       gst_total: gstTotal,

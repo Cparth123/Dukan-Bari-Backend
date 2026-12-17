@@ -2926,6 +2926,176 @@ router.delete('/account', requireAuth, async (req, res) => {
   }
 });
 
+const DEFAULT_APP_RELEASES = {
+  customer: {
+    app: 'customer',
+    latest_version: '1.1.0',
+    latest_version_code: 2,
+    min_version_code: 2,
+    force_update: true,
+    title: 'New LocalSetu App Update Available',
+    subtitle: 'Update to the latest version first to unlock new features and open your dashboard.',
+    features: [
+      'Upgraded interactive street map with offline Leaflet engine & live GPS radius',
+      'Live delivery rider tracking & store pickup navigation',
+      'Client scheduled meetings desk & instant notifications'
+    ],
+    download_url: '/apk/1.customer.apk',
+    updated_at: '2026-12-17T00:00:00.000Z'
+  },
+  shopkeeper: {
+    app: 'shopkeeper',
+    latest_version: '1.1.0',
+    latest_version_code: 2,
+    min_version_code: 2,
+    force_update: true,
+    title: 'New LocalSetu Partner Update Available',
+    subtitle: 'Update to the latest Partner build first to access all new features and open your studio.',
+    features: [
+      'Upgraded nearby shops interactive street map & smoother scrolling',
+      'Teams & Employees module with roles, tasks & login/signup',
+      'Direct GST PDF invoices, GOV GSTR-1/2/3B sheets & live delivery tracking'
+    ],
+    download_url: '/apk/2.shopperkipper.apk',
+    updated_at: '2026-12-17T00:00:00.000Z'
+  }
+};
+
+function compareSemver(a = '0.0.0', b = '0.0.0') {
+  const pa = String(a).replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = String(b).replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length, 3); i++) {
+    const va = pa[i] || 0;
+    const vb = pb[i] || 0;
+    if (va < vb) return -1;
+    if (va > vb) return 1;
+  }
+  return 0;
+}
+
+function resolveDownloadUrl(req, rawUrl) {
+  const url = String(rawUrl || '').trim();
+  if (!url) return '';
+  if (/^https?:\/\//i.test(url)) return url;
+  const proto = req.get('x-forwarded-proto') || req.protocol || 'https';
+  const host = req.get('host') || 'dukan-bari-backend.onrender.com';
+  return `${proto}://${host}${url.startsWith('/') ? url : `/${url}`}`;
+}
+
+async function getAppReleaseConfig(appKey) {
+  const normalized = appKey === 'shopkeeper' || appKey === 'partner' ? 'shopkeeper' : 'customer';
+  const base = { ...DEFAULT_APP_RELEASES[normalized] };
+  try {
+    const docSnap = await db.collection('app_config').doc(normalized).get();
+    if (docSnap.exists) {
+      const saved = docSnap.data() || {};
+      return {
+        ...base,
+        ...saved,
+        app: normalized,
+        latest_version_code: Number(saved.latest_version_code || base.latest_version_code),
+        min_version_code: Number(saved.min_version_code || base.min_version_code),
+        force_update: saved.force_update !== undefined ? Boolean(saved.force_update) : base.force_update,
+        features: Array.isArray(saved.features) && saved.features.length > 0 ? saved.features : base.features
+      };
+    }
+  } catch { }
+  return base;
+}
+
+// Public: Mobile App Version & Forced Feature Update Check
+router.get('/app-version', async (req, res) => {
+  try {
+    const appKey = String(req.query.app || req.query.app_type || 'customer').toLowerCase();
+    const deviceVersion = String(req.query.version || req.query.current_version || '1.0.0').trim();
+    const deviceCode = parseInt(String(req.query.versionCode || req.query.version_code || '0'), 10) || 0;
+
+    const cfg = await getAppReleaseConfig(appKey);
+    const isOlderCode = deviceCode > 0 && deviceCode < Number(cfg.latest_version_code || 1);
+    const isBelowMinCode = deviceCode > 0 && deviceCode < Number(cfg.min_version_code || 1);
+    const isOlderSemver = compareSemver(deviceVersion, cfg.latest_version) < 0;
+    const updateRequired = Boolean(isOlderCode || isBelowMinCode || isOlderSemver);
+
+    return res.json({
+      success: true,
+      app: cfg.app,
+      current_version: deviceVersion,
+      current_version_code: deviceCode,
+      latest_version: cfg.latest_version,
+      latest_version_code: Number(cfg.latest_version_code),
+      min_version_code: Number(cfg.min_version_code),
+      update_required: updateRequired,
+      force_update: Boolean(cfg.force_update || isBelowMinCode),
+      title: cfg.title,
+      subtitle: cfg.subtitle,
+      features: cfg.features,
+      download_url: resolveDownloadUrl(req, cfg.download_url),
+      updated_at: cfg.updated_at
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// Admin: Read & Update App Version Gate Config
+router.get('/admin/app-config', requireAdminAccess, async (req, res) => {
+  try {
+    const [customer, shopkeeper] = await Promise.all([
+      getAppReleaseConfig('customer'),
+      getAppReleaseConfig('shopkeeper')
+    ]);
+    return res.json({
+      success: true,
+      configs: {
+        customer: { ...customer, resolved_download_url: resolveDownloadUrl(req, customer.download_url) },
+        shopkeeper: { ...shopkeeper, resolved_download_url: resolveDownloadUrl(req, shopkeeper.download_url) }
+      }
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.put('/admin/app-config', requireAdminAccess, async (req, res) => {
+  try {
+    const appKey = String(req.body?.app || 'customer').toLowerCase() === 'shopkeeper' ? 'shopkeeper' : 'customer';
+    const current = await getAppReleaseConfig(appKey);
+    const features = Array.isArray(req.body?.features)
+      ? req.body.features.map((f) => String(f).trim()).filter(Boolean)
+      : current.features;
+
+    const updated = {
+      app: appKey,
+      latest_version: String(req.body?.latest_version || current.latest_version).trim(),
+      latest_version_code: Math.max(1, parseInt(String(req.body?.latest_version_code ?? current.latest_version_code), 10) || current.latest_version_code),
+      min_version_code: Math.max(1, parseInt(String(req.body?.min_version_code ?? current.min_version_code), 10) || current.min_version_code),
+      force_update: req.body?.force_update !== undefined ? Boolean(req.body.force_update) : current.force_update,
+      title: String(req.body?.title || current.title).trim(),
+      subtitle: String(req.body?.subtitle || current.subtitle).trim(),
+      features,
+      download_url: String(req.body?.download_url || current.download_url).trim(),
+      updated_at: new Date().toISOString()
+    };
+
+    await db.collection('app_config').doc(appKey).set(updated, { merge: true });
+
+    try {
+      const io = getIO();
+      io.emit('app_version_updated', {
+        ...updated,
+        download_url: resolveDownloadUrl(req, updated.download_url)
+      });
+    } catch { }
+
+    return res.json({
+      success: true,
+      config: { ...updated, resolved_download_url: resolveDownloadUrl(req, updated.download_url) }
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 // 7. Developer & Admin Database Reset / Cache Flush Endpoint
 router.all('/reset-database', async (req, res) => {
   try {
