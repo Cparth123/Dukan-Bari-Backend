@@ -19,12 +19,35 @@ const {
 
 const ALLOWED_ORDER_STATUSES = ['pending', 'accepted', 'preparing', 'ready', 'out_for_delivery', 'completed', 'cancelled'];
 
+function sanitizeOrderForStore(order) {
+  if (!order) return order;
+  const { delivery_otp, ...rest } = order;
+  return {
+    ...rest,
+    has_delivery_otp: Boolean(delivery_otp),
+    otp_verified: Boolean(order.otp_verified_at),
+  };
+}
+
+async function canAccessStoreOrders(reqUser, store) {
+  if (!reqUser || !store) return false;
+  if (reqUser.role === 'superadmin') return true;
+  if (String(store.owner_id) === String(reqUser.id)) return true;
+  if (reqUser.role === 'team_member') {
+    if (reqUser.store_id && String(reqUser.store_id) === String(store.id)) return true;
+    const members = await listByField(COLLECTIONS.TEAM_MEMBERS, 'store_id', store.id).catch(() => []);
+    return members.some((m) => String(m.user_id) === String(reqUser.id) || (reqUser.email && String(m.email).toLowerCase() === String(reqUser.email).toLowerCase()));
+  }
+  return false;
+}
+
 function emitOrderEvent(event, order, storeOwnerId = null) {
   try {
     const io = getIO();
     if (order.customer_id) io.to(`user:${order.customer_id}`).emit(event, order);
-    if (order.store_id) io.to(`store:${order.store_id}`).emit(event, order);
-    if (storeOwnerId) io.to(`user:${storeOwnerId}`).emit(event, order);
+    const storePayload = sanitizeOrderForStore(order);
+    if (order.store_id) io.to(`store:${order.store_id}`).emit(event, storePayload);
+    if (storeOwnerId) io.to(`user:${storeOwnerId}`).emit(event, storePayload);
   } catch {
     // Ignore if socket not booted in standalone test script
   }
@@ -148,10 +171,10 @@ router.get('/store/:storeId', requireAuth, async (req, res) => {
   try {
     const store = await Store.findById(req.params.storeId);
     if (!store) return res.status(404).json({ success: false, error: 'Store not found' });
-    if (req.user.role !== 'superadmin' && String(store.owner_id) !== String(req.user.id)) {
+    if (!(await canAccessStoreOrders(req.user, store))) {
       return res.status(403).json({ success: false, error: 'Forbidden' });
     }
-    const orders = await listByField(COLLECTIONS.ORDERS, 'store_id', store.id, 'created_at');
+    const orders = (await listByField(COLLECTIONS.ORDERS, 'store_id', store.id, 'created_at')).map(sanitizeOrderForStore);
     return res.json({ success: true, orders });
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });
@@ -163,7 +186,7 @@ router.get('/delivery-boys/:storeId', requireAuth, async (req, res) => {
   try {
     const store = await Store.findById(req.params.storeId);
     if (!store) return res.status(404).json({ success: false, error: 'Store not found' });
-    if (req.user.role !== 'superadmin' && String(store.owner_id) !== String(req.user.id)) {
+    if (!(await canAccessStoreOrders(req.user, store))) {
       return res.status(403).json({ success: false, error: 'Forbidden' });
     }
     const delivery_boys = await listByField(COLLECTIONS.DELIVERY_BOYS, 'store_id', store.id, 'created_at');
@@ -244,8 +267,8 @@ router.patch('/:id/status', requireAuth, async (req, res) => {
     const order = await getById(COLLECTIONS.ORDERS, req.params.id);
     if (!order) return res.status(404).json({ success: false, error: 'Order not found' });
     const store = await Store.findById(order.store_id);
-    if (req.user.role !== 'superadmin' && String(store?.owner_id) !== String(req.user.id)) {
-      return res.status(403).json({ success: false, error: 'Only the store owner can update order status' });
+    if (!(await canAccessStoreOrders(req.user, store))) {
+      return res.status(403).json({ success: false, error: 'Only the store owner or authorized staff can update order status' });
     }
 
     const nextStatus = String(req.body.status || '').toLowerCase();
@@ -281,12 +304,13 @@ router.patch('/:id/assign-delivery', requireAuth, async (req, res) => {
     const order = await getById(COLLECTIONS.ORDERS, req.params.id);
     if (!order) return res.status(404).json({ success: false, error: 'Order not found' });
     const store = await Store.findById(order.store_id);
-    if (req.user.role !== 'superadmin' && String(store?.owner_id) !== String(req.user.id)) {
-      return res.status(403).json({ success: false, error: 'Only the store owner can assign delivery boys' });
+    if (!(await canAccessStoreOrders(req.user, store))) {
+      return res.status(403).json({ success: false, error: 'Only the store owner or authorized staff can assign delivery riders' });
     }
 
     let riderName = String(req.body.delivery_boy_name || '').trim();
     let riderPhone = String(req.body.delivery_boy_phone || '').trim();
+    let riderVehicle = String(req.body.delivery_boy_vehicle || '').trim();
     let riderId = req.body.delivery_boy_id ? String(req.body.delivery_boy_id) : null;
 
     if (riderId) {
@@ -294,6 +318,7 @@ router.patch('/:id/assign-delivery', requireAuth, async (req, res) => {
       if (dbBoy) {
         riderName = riderName || dbBoy.name;
         riderPhone = riderPhone || dbBoy.phone;
+        riderVehicle = riderVehicle || dbBoy.vehicle_no || dbBoy.vehicle_type || '';
       }
     }
     if (!riderName) return res.status(400).json({ success: false, error: 'Delivery boy selection or name is required' });
@@ -302,6 +327,7 @@ router.patch('/:id/assign-delivery', requireAuth, async (req, res) => {
     const lat = req.body.rider_lat !== undefined ? Number(req.body.rider_lat) : (order.rider_lat ?? store?.latitude ?? 21.1702);
     const lng = req.body.rider_lng !== undefined ? Number(req.body.rider_lng) : (order.rider_lng ?? store?.longitude ?? 72.8311);
     const nextStatus = order.status === 'completed' ? 'completed' : 'out_for_delivery';
+    const deliveryOtp = order.delivery_otp || String(Math.floor(1000 + Math.random() * 9000));
 
     const updated = {
       ...order,
@@ -309,6 +335,9 @@ router.patch('/:id/assign-delivery', requireAuth, async (req, res) => {
       delivery_boy_id: riderId,
       delivery_boy_name: riderName,
       delivery_boy_phone: riderPhone,
+      delivery_boy_vehicle: riderVehicle,
+      delivery_otp: deliveryOtp,
+      delivery_otp_generated_at: order.delivery_otp_generated_at || nowIso,
       rider_lat: Number.isFinite(lat) ? lat : order.rider_lat,
       rider_lng: Number.isFinite(lng) ? lng : order.rider_lng,
       rider_updated_at: nowIso,
@@ -321,11 +350,11 @@ router.patch('/:id/assign-delivery', requireAuth, async (req, res) => {
     sendPushToUser({
       userId: updated.customer_id,
       title: `Order ${updated.order_no}: Out for Delivery`,
-      body: `${riderName}${riderPhone ? ` (${riderPhone})` : ''} is on the way from ${updated.store_name}. Track live!`,
+      body: `${riderName}${riderPhone ? ` (${riderPhone})` : ''} is on the way. Track live & check your Delivery OTP in Orders!`,
       data: { type: 'order_out_for_delivery', orderId: updated.id, riderName, riderPhone }
     }).catch(() => {});
 
-    return res.json({ success: true, order: updated });
+    return res.json({ success: true, order: sanitizeOrderForStore(updated) });
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });
   }
@@ -361,7 +390,91 @@ router.patch('/:id/rider-location', requireAuth, async (req, res) => {
     };
     await upsertDoc(COLLECTIONS.ORDERS, order.id, updated);
     emitOrderEvent('order_rider_location', updated, store?.owner_id);
-    return res.json({ success: true, order: updated });
+    return res.json({ success: true, order: sanitizeOrderForStore(updated) });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 5D. Customer Generate / Refresh Delivery Verification OTP
+router.post('/:id/delivery-otp', requireAuth, async (req, res) => {
+  try {
+    const order = await getById(COLLECTIONS.ORDERS, req.params.id);
+    if (!order) return res.status(404).json({ success: false, error: 'Order not found' });
+    if (String(order.customer_id) !== String(req.user.id) && req.user.role !== 'superadmin') {
+      return res.status(403).json({ success: false, error: 'Only the customer can generate delivery OTP for this order' });
+    }
+    if (['completed', 'cancelled'].includes(order.status)) {
+      return res.status(400).json({ success: false, error: `Order is already ${order.status}` });
+    }
+
+    const nowIso = new Date().toISOString();
+    const deliveryOtp = String(Math.floor(1000 + Math.random() * 9000));
+    const store = await Store.findById(order.store_id).catch(() => null);
+    const updated = {
+      ...order,
+      delivery_otp: deliveryOtp,
+      delivery_otp_generated_at: nowIso,
+      updated_at: nowIso
+    };
+    await upsertDoc(COLLECTIONS.ORDERS, order.id, updated);
+    emitOrderEvent('order_status_updated', updated, store?.owner_id);
+
+    return res.json({ success: true, delivery_otp: deliveryOtp, order: updated });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 5E. Rider / Partner Dashboard Complete Order via Customer Delivery OTP
+router.patch('/:id/complete-with-otp', requireAuth, async (req, res) => {
+  try {
+    const order = await getById(COLLECTIONS.ORDERS, req.params.id);
+    if (!order) return res.status(404).json({ success: false, error: 'Order not found' });
+    const store = await Store.findById(order.store_id).catch(() => null);
+    if (!(await canAccessStoreOrders(req.user, store))) {
+      return res.status(403).json({ success: false, error: 'Only the store rider or partner can complete delivery' });
+    }
+    if (order.status === 'cancelled') {
+      return res.status(400).json({ success: false, error: 'Cancelled order cannot be completed' });
+    }
+    if (order.status === 'completed') {
+      return res.json({ success: true, order: sanitizeOrderForStore(order) });
+    }
+    if (!order.delivery_otp) {
+      return res.status(400).json({
+        success: false,
+        error: 'Customer has not generated a Delivery OTP yet. Ask customer to tap Generate Delivery OTP on their Orders page.'
+      });
+    }
+
+    const providedOtp = String(req.body?.otp || '').trim();
+    if (!providedOtp || providedOtp !== String(order.delivery_otp).trim()) {
+      return res.status(400).json({
+        success: false,
+        error: 'Invalid Delivery OTP. Please verify the 4-digit OTP with the customer.'
+      });
+    }
+
+    const nowIso = new Date().toISOString();
+    const updated = {
+      ...order,
+      status: 'completed',
+      otp_verified_at: nowIso,
+      completed_at: nowIso,
+      updated_at: nowIso
+    };
+    await upsertDoc(COLLECTIONS.ORDERS, order.id, updated);
+    emitOrderEvent('order_status_updated', updated, store?.owner_id);
+
+    sendPushToUser({
+      userId: updated.customer_id,
+      title: `Order ${updated.order_no} Delivered!`,
+      body: `Delivery verified with OTP and completed by ${updated.delivery_boy_name || updated.store_name}.`,
+      data: { type: 'order_completed', orderId: updated.id }
+    }).catch(() => {});
+
+    return res.json({ success: true, order: sanitizeOrderForStore(updated) });
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });
   }

@@ -569,8 +569,21 @@ async function listByField(collection, field, value, sortField = 'created_at') {
     if (query && listKey && mapper) {
       const res = await executeDataConnect(query, { [varName]: uuidVal });
       if (Array.isArray(res.data?.[listKey])) {
-        const sqlRows = res.data[listKey].map(mapper);
-        // Merge cache rows (sync & retain sort)
+        let existingMap = new Map();
+        try {
+          const fsDocs = await Promise.all(
+            res.data[listKey].map((r) => db.collection(collection).doc(String(toUUID(r.id) || r.id)).get().catch(() => null))
+          );
+          fsDocs.forEach((d) => {
+            if (d && d.exists) existingMap.set(String(d.id), d.data() || {});
+          });
+        } catch { }
+
+        const sqlRows = res.data[listKey].map((r) => {
+          const mappedRow = mapper(r);
+          const extra = existingMap.get(String(mappedRow.id));
+          return extra ? { ...extra, ...mappedRow } : mappedRow;
+        });
         await Promise.all(sqlRows.map((row) => db.collection(collection).doc(String(row.id)).set(row, { merge: true }).catch(() => { })));
         return sqlRows.sort((a, b) => new Date(b[sortField] || b.created_at || 0) - new Date(a[sortField] || a.created_at || 0));
       }
@@ -638,8 +651,15 @@ async function getById(collection, id) {
       const res = await executeDataConnect(query, { id: uuidId });
       if (res.data?.[key]) {
         const mapped = mapper(res.data[key]);
-        await db.collection(collection).doc(String(mapped.id)).set(mapped, { merge: true }).catch(() => { });
-        return mapped;
+        let merged = mapped;
+        try {
+          const existingSnap = await db.collection(collection).doc(String(mapped.id)).get();
+          if (existingSnap.exists) {
+            merged = { ...(existingSnap.data() || {}), ...mapped };
+          }
+        } catch { }
+        await db.collection(collection).doc(String(mapped.id)).set(merged, { merge: true }).catch(() => { });
+        return merged;
       }
     }
   } catch (err) {

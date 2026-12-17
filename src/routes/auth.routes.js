@@ -669,18 +669,17 @@ router.post('/verify-otp', async (req, res) => {
       if (!user) {
         return res.status(404).json({ success: false, error: 'Account not found. Please sign up first.' });
       }
-      const token = generateToken(user);
-      let store = user.role === 'dukandar' ? await Store.findByOwnerId(user.id) : null;
-      if (user.role === 'dukandar' && !store) {
-        try {
-          store = await Store.create({
-            owner_id: user.id,
-            name: `${user.full_name || 'Partner'}'s Dukan`,
-            category: 'Grocery',
-            phone: user.phone || ''
-          });
-        } catch { }
+      if (user.is_active === false) {
+        return res.status(403).json({
+          success: false,
+          account_deactivated: true,
+          error: user.deactivation_reason
+            ? `Your account is inactive (${user.deactivation_reason}). Please contact admin.`
+            : 'Your account is inactive. Please contact admin.'
+        });
       }
+      const token = generateToken(user);
+      const { store, teamMember, subscription } = await resolveMemberSession(user);
 
       return res.json({
         success: true,
@@ -694,9 +693,13 @@ router.post('/verify-otp', async (req, res) => {
           phone: user.phone,
           full_name: user.full_name,
           role: user.role,
+          post: teamMember?.post || user.post || null,
+          store_id: store?.id || user.store_id || null,
           avatar_url: user.avatar_url
         },
-        store: formatStorePayload(store)
+        team_member: teamMember,
+        store: formatStorePayload(store),
+        subscription
       });
     }
 
