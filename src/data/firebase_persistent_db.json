@@ -322,6 +322,44 @@
       "updated_at": "2026-12-16T09:07:24.548Z",
       "deactivated_at": null,
       "deactivation_reason": null
+    },
+    "05dfd83c62d24b3788df0085dd6e402a": {
+      "id": "05dfd83c62d24b3788df0085dd6e402a",
+      "email": "cust14_1797511234289@test.com",
+      "phone": "9811234289",
+      "phone_number": "9811234289",
+      "full_name": "Order Customer",
+      "name": "Order Customer",
+      "role": "customer",
+      "address": "",
+      "latitude": null,
+      "longitude": null,
+      "avatar_url": null,
+      "password_hash": "$2a$10$ZQXs41xAltuLUcJfWdp3vu6FZkVhRReEsXvdkSFy9EpMZO59VPhUe",
+      "is_active": true,
+      "account_status": "active",
+      "created_at": "2026-12-17T12:40:19.275679Z",
+      "updated_at": "2026-12-17T12:40:40.654Z",
+      "deactivated_at": null,
+      "deactivation_reason": null
+    },
+    "c4b214df09544ccfbfcbe2c5ab2d9e15": {
+      "id": "c4b214df09544ccfbfcbe2c5ab2d9e15",
+      "email": "shop14_1797511234289@test.com",
+      "phone": "9711234289",
+      "phone_number": "9711234289",
+      "full_name": "Kirana Partner",
+      "name": "Kirana Partner",
+      "role": "dukandar",
+      "address": "",
+      "latitude": null,
+      "longitude": null,
+      "avatar_url": null,
+      "password_hash": "$2a$10$b6SqNDBXY8tOHbDm.pnjIOd9lZQdGfGw0M5766VAZECBcpiqRNpWm",
+      "is_active": true,
+      "account_status": "active",
+      "created_at": "2026-12-17T12:40:43.623Z",
+      "updated_at": "2026-12-17T12:40:43.623Z"
     }
   },
   "stores": {
@@ -566,6 +604,44 @@
       "is_verified": true,
       "created_at": "2026-12-16T09:07:04.006355Z",
       "updated_at": "2026-12-16T09:07:26.143Z"
+    },
+    "df8005d91db24271a79212f6dffb2097": {
+      "id": "df8005d91db24271a79212f6dffb2097",
+      "owner_id": "c4b214df09544ccfbfcbe2c5ab2d9e15",
+      "name": "Sharma Mart",
+      "store_name": "Sharma Mart",
+      "description": "",
+      "category": "Grocery & Kirana",
+      "business_offering_type": "product_selling",
+      "address": "",
+      "address_line": "",
+      "state": "Gujarat",
+      "city": "Surat",
+      "pincode": "395004",
+      "latitude": 21.1702,
+      "longitude": 72.8311,
+      "phone": "9711234289",
+      "phone_contact": "9711234289",
+      "whatsapp_number": "9711234289",
+      "standard_open_time": "08:30 AM",
+      "standard_close_time": "10:00 PM",
+      "special_schedule_date": "",
+      "special_schedule_note": "",
+      "is_live_open": true,
+      "online_orders_enabled": true,
+      "rating": 4.5,
+      "review_count": 0,
+      "banner_url": null,
+      "logo_url": null,
+      "gstin": "",
+      "legal_name": "Kirana Partner's Dukan",
+      "state_code": "24",
+      "pan": "",
+      "invoice_prefix": "INV",
+      "verification_status": "verified",
+      "is_verified": true,
+      "created_at": "2026-12-17T12:40:22.752297Z",
+      "updated_at": "2026-12-17T12:40:48.011Z"
     }
   },
   "products": {
@@ -1200,6 +1276,36 @@
       "expire_date": "2026-12-23T09:07:24.548Z",
       "expires_at": "2026-12-23T09:07:24.548Z",
       "updated_at": "2026-12-16T09:07:25.178Z"
+    },
+    "c4b214df09544ccfbfcbe2c5ab2d9e15": {
+      "id": "c4b214df09544ccfbfcbe2c5ab2d9e15",
+      "user_id": "c4b214df09544ccfbfcbe2c5ab2d9e15",
+      "store_id": "df8005d91db24271a79212f6dffb2097",
+      "plan": "trial_7d",
+      "plan_name": "7-Day Free Trial",
+      "amount": 0,
+      "status": "trial",
+      "payment_status": "trial",
+      "pending": false,
+      "done": true,
+      "is_pending": false,
+      "is_done": true,
+      "payment_method": null,
+      "upi_vpa": null,
+      "transaction_ref": null,
+      "razorpay_order_id": null,
+      "razorpay_payment_id": null,
+      "razorpay_signature": null,
+      "deactivated_at": null,
+      "deactivation_reason": null,
+      "create_date": "2026-12-17T12:40:43.623Z",
+      "created_at": "2026-12-17T12:40:43.623Z",
+      "trial_started_at": "2026-12-17T12:40:43.623Z",
+      "trial_ends_at": "2026-12-24T12:40:43.623Z",
+      "activated_at": null,
+      "expire_date": "2026-12-24T12:40:43.623Z",
+      "expires_at": "2026-12-24T12:40:43.623Z",
+      "updated_at": "2026-12-17T12:40:45.616Z"
     }
   },
   "payment_logs": {
@@ -1408,6 +1514,38 @@
       "app_type": "shopkeeper",
       "updated_at": "2026-12-16T10:32:01.684Z",
       "id": "24e5c8ee3b834bb9afa5a0aead4b7150"
+    },
+    "b513031c-c422-4d92-a4fb-c1408e9ee593": {
+      "user_id": "b513031c-c422-4d92-a4fb-c1408e9ee593",
+      "push_token": "ExponentPushToken[CustTest]",
+      "platform": "android",
+      "app_type": "customer",
+      "updated_at": "2026-12-16T11:16:44.342Z",
+      "id": "b513031c-c422-4d92-a4fb-c1408e9ee593"
+    },
+    "d3390d41-a776-4589-aadc-6dfbf3bb42f6": {
+      "user_id": "d3390d41-a776-4589-aadc-6dfbf3bb42f6",
+      "push_token": "ExponentPushToken[ShopTest]",
+      "platform": "android",
+      "app_type": "shopkeeper",
+      "updated_at": "2026-12-16T11:16:44.500Z",
+      "id": "d3390d41-a776-4589-aadc-6dfbf3bb42f6"
+    },
+    "c88c98dc5be041c5aca36c07b9fee864": {
+      "user_id": "c88c98dc5be041c5aca36c07b9fee864",
+      "push_token": "ExponentPushToken[CustTest]",
+      "platform": "android",
+      "app_type": "customer",
+      "updated_at": "2026-12-17T12:10:45.937Z",
+      "id": "c88c98dc5be041c5aca36c07b9fee864"
+    },
+    "4ac2525ad3134585a44c6b42dae5f6e4": {
+      "user_id": "4ac2525ad3134585a44c6b42dae5f6e4",
+      "push_token": "ExponentPushToken[ShopTest]",
+      "platform": "android",
+      "app_type": "shopkeeper",
+      "updated_at": "2026-12-17T12:10:46.534Z",
+      "id": "4ac2525ad3134585a44c6b42dae5f6e4"
     }
   },
   "store_analytics": {
@@ -1927,6 +2065,186 @@
       "delivery_lng": 72.7933,
       "created_at": "2026-12-16T10:31:38.758726Z",
       "updated_at": "2026-12-16T10:31:38.758726Z"
+    },
+    "488924f8-377a-4595-859c-93e08bb7a8a3": {
+      "id": "488924f8-377a-4595-859c-93e08bb7a8a3",
+      "order_no": "ORD-20261216-9828",
+      "customer_id": "b513031c-c422-4d92-a4fb-c1408e9ee593",
+      "customer_name": "Client Ramesh",
+      "customer_phone": "9819782313",
+      "delivery_address": "Adajan Gam, Surat",
+      "address_id": null,
+      "store_id": "16f5e9df-8f95-42ac-b92a-010d0fee5d86",
+      "store_name": "Mehta Tax & CA Advisory",
+      "store_phone": "9719782313",
+      "items": [
+        {
+          "product_id": null,
+          "name": "CA Document Pickup",
+          "hsn": "9997",
+          "qty": 1,
+          "price": 250,
+          "gst_rate": 0,
+          "total": 250
+        }
+      ],
+      "subtotal": 250,
+      "gst_total": 0,
+      "grand_total": 250,
+      "payment_method": "Cash on Delivery / Store UPI",
+      "notes": "",
+      "status": "out_for_delivery",
+      "cancel_reason": "",
+      "bill_id": null,
+      "bill_no": null,
+      "delivery_boy_id": "e72cc122-5b13-4a27-b119-e50008910180",
+      "delivery_boy_name": "Vikram Rider",
+      "delivery_boy_phone": "9988776655",
+      "rider_lat": 21.1865,
+      "rider_lng": 72.8092,
+      "rider_updated_at": "2026-12-16T11:16:44.005Z",
+      "delivery_lat": 21.1959,
+      "delivery_lng": 72.7933,
+      "created_at": "2026-12-16T11:16:42.961Z",
+      "updated_at": "2026-12-16T11:16:44.005Z"
+    },
+    "052ff548-0380-4fad-b984-76a75383820d": {
+      "id": "052ff548-0380-4fad-b984-76a75383820d",
+      "order_no": "ORD-20261217-1452",
+      "customer_id": "c88c98dc5be041c5aca36c07b9fee864",
+      "customer_name": "Client Ramesh",
+      "customer_phone": "9809406560",
+      "delivery_address": "Adajan Gam, Surat",
+      "address_id": null,
+      "store_id": "43758cce6f244d9a9794da3e38174818",
+      "store_name": "Mehta Tax & CA Advisory",
+      "store_phone": "9709406560",
+      "items": [
+        {
+          "product_id": null,
+          "name": "CA Document Pickup",
+          "hsn": "9997",
+          "qty": 1,
+          "price": 250,
+          "gst_rate": 0,
+          "total": 250
+        }
+      ],
+      "subtotal": 250,
+      "gst_total": 0,
+      "grand_total": 250,
+      "payment_method": "Cash on Delivery / Store UPI",
+      "notes": "",
+      "status": "out_for_delivery",
+      "cancel_reason": "",
+      "bill_id": null,
+      "bill_no": null,
+      "delivery_boy_id": "d7738cac-25a9-4b87-b827-5ba7d8d38f9c",
+      "delivery_boy_name": "Vikram Rider",
+      "delivery_boy_phone": "9988776655",
+      "rider_lat": 21.1865,
+      "rider_lng": 72.8092,
+      "rider_updated_at": "2026-12-17T12:10:43.405Z",
+      "delivery_lat": 21.1959,
+      "delivery_lng": 72.7933,
+      "created_at": "2026-12-17T12:10:19.126577Z",
+      "updated_at": "2026-12-17T12:10:19.126577Z"
+    },
+    "d347e00b-8cab-487a-b7e5-78896af68778": {
+      "id": "d347e00b-8cab-487a-b7e5-78896af68778",
+      "order_no": "ORD-20261217-6281",
+      "customer_id": "05dfd83c62d24b3788df0085dd6e402a",
+      "customer_name": "Order Customer",
+      "customer_phone": "9811234289",
+      "delivery_address": "Adajan, Surat",
+      "address_id": null,
+      "store_id": "df8005d91db24271a79212f6dffb2097",
+      "store_name": "Sharma Mart",
+      "store_phone": "9711234289",
+      "store_lat": 21.1702,
+      "store_lng": 72.8311,
+      "items": [
+        {
+          "product_id": null,
+          "name": "Rice 5kg",
+          "hsn": "9997",
+          "qty": 1,
+          "price": 320,
+          "gst_rate": 0,
+          "total": 320
+        }
+      ],
+      "subtotal": 320,
+      "gst_total": 0,
+      "grand_total": 320,
+      "payment_method": "Cash on Delivery / Store UPI",
+      "notes": "",
+      "status": "out_for_delivery",
+      "cancel_reason": "",
+      "bill_id": null,
+      "bill_no": null,
+      "delivery_boy_id": "bd6e91c8-2022-47ac-9699-4db951fd27fd",
+      "delivery_boy_name": "Raju Rider",
+      "delivery_boy_phone": "9898989898",
+      "rider_lat": 21.184,
+      "rider_lng": 72.811,
+      "rider_updated_at": "2026-12-17T12:40:57.382Z",
+      "delivery_lat": 21.1959,
+      "delivery_lng": 72.7933,
+      "created_at": "2026-12-17T12:40:29.292819Z",
+      "updated_at": "2026-12-17T12:40:29.292819Z",
+      "delivery_boy_vehicle": "GJ05ZZ0001",
+      "delivery_otp": "7390",
+      "delivery_otp_generated_at": "2026-12-17T12:40:58.350Z"
+    },
+    "82441ece-7046-4fb6-b336-99a27d6d76c7": {
+      "id": "82441ece-7046-4fb6-b336-99a27d6d76c7",
+      "order_no": "ORD-20261217-6396",
+      "customer_id": "890365222d234d468858ba8b10559cb9",
+      "customer_name": "Order Customer",
+      "customer_phone": "9811375464",
+      "delivery_address": "Adajan, Surat",
+      "address_id": null,
+      "store_id": "07c73d3ba88140dab1c2e9f67c7ad3f5",
+      "store_name": "Sharma Mart",
+      "store_phone": "9711375464",
+      "store_lat": 21.1702,
+      "store_lng": 72.8311,
+      "items": [
+        {
+          "product_id": null,
+          "name": "Rice 5kg",
+          "hsn": "9997",
+          "qty": 1,
+          "price": 320,
+          "gst_rate": 0,
+          "total": 320
+        }
+      ],
+      "subtotal": 320,
+      "gst_total": 0,
+      "grand_total": 320,
+      "payment_method": "Cash on Delivery / Store UPI",
+      "notes": "",
+      "status": "completed",
+      "cancel_reason": "",
+      "bill_id": null,
+      "bill_no": null,
+      "delivery_boy_id": "1165cdb1-813e-4cc1-b0d0-e47f7e01bc9c",
+      "delivery_boy_name": "Raju Rider",
+      "delivery_boy_phone": "9898989898",
+      "rider_lat": 21.184,
+      "rider_lng": 72.811,
+      "rider_updated_at": "2026-12-17T12:43:17.903Z",
+      "delivery_lat": 21.1959,
+      "delivery_lng": 72.7933,
+      "created_at": "2026-12-17T12:42:49.470738Z",
+      "updated_at": "2026-12-17T12:43:21.684Z",
+      "delivery_boy_vehicle": "GJ05ZZ0001",
+      "delivery_otp": "3739",
+      "delivery_otp_generated_at": "2026-12-17T12:43:18.858Z",
+      "otp_verified_at": "2026-12-17T12:43:21.684Z",
+      "completed_at": "2026-12-17T12:43:21.684Z"
     }
   },
   "meetings": {
@@ -2183,7 +2501,19 @@
       "updated_at": "2026-12-16T09:07:06.590907Z"
     }
   },
-  "delivery_boys": {},
+  "delivery_boys": {
+    "bd6e91c8-2022-47ac-9699-4db951fd27fd": {
+      "id": "bd6e91c8-2022-47ac-9699-4db951fd27fd",
+      "store_id": "df8005d9-1db2-4271-a792-12f6dffb2097",
+      "name": "Raju Rider",
+      "phone": "9898989898",
+      "vehicle_no": "GJ05ZZ0001",
+      "vehicle_type": "Bike",
+      "is_available": true,
+      "created_at": "2026-12-17T12:40:32.203433Z",
+      "updated_at": "2026-12-17T12:40:32.203433Z"
+    }
+  },
   "team_members": {
     "2a5c7e22-e7a6-4f92-b0b7-796a5459d0f1": {
       "id": "2a5c7e22-e7a6-4f92-b0b7-796a5459d0f1",
@@ -2197,7 +2527,52 @@
       "is_active": true,
       "created_at": "2026-12-16T10:32:09.859Z",
       "updated_at": "2026-12-16T10:32:09.859Z"
+    },
+    "f0764825-5f33-4c56-a323-f0db4d7ea8b4": {
+      "id": "f0764825-5f33-4c56-a323-f0db4d7ea8b4",
+      "store_id": "16f5e9df-8f95-42ac-b92a-010d0fee5d86",
+      "owner_id": "d3390d41-a776-4589-aadc-6dfbf3bb42f6",
+      "user_id": "983bcc8c-9411-4bfd-8c7e-d6debc443ca8",
+      "full_name": "Suresh RiderLead",
+      "email": "emp_reg_1797419782313@test.com",
+      "phone": "9519782313",
+      "post": "Delivery Supervisor",
+      "is_active": true,
+      "created_at": "2026-12-16T11:16:51.194Z",
+      "updated_at": "2026-12-16T11:16:51.194Z"
+    },
+    "91d641cb-7fe6-4e31-a82d-c271cb0cb670": {
+      "id": "91d641cb-7fe6-4e31-a82d-c271cb0cb670",
+      "store_id": "43758cce6f244d9a9794da3e38174818",
+      "owner_id": "4ac2525ad3134585a44c6b42dae5f6e4",
+      "user_id": "ff9868650ffd472eb36f4c777439239e",
+      "full_name": "Suresh RiderLead",
+      "email": "emp_reg_1797509406560@test.com",
+      "phone": "9509406560",
+      "post": "Delivery Supervisor",
+      "is_active": true,
+      "created_at": "2026-12-17T12:11:02.504Z",
+      "updated_at": "2026-12-17T12:11:02.505Z"
     }
   },
-  "team_tasks": {}
+  "team_tasks": {},
+  "app_config": {
+    "customer": {
+      "app": "customer",
+      "latest_version": "1.1.0",
+      "latest_version_code": 2,
+      "min_version_code": 2,
+      "force_update": true,
+      "title": "New LocalSetu App Update Available",
+      "subtitle": "Update to the latest version first to unlock new features and open your dashboard.",
+      "features": [
+        "Upgraded interactive street map with offline Leaflet engine & live GPS radius",
+        "Live delivery rider tracking & store pickup navigation",
+        "Client scheduled meetings desk & instant notifications"
+      ],
+      "download_url": "/apk/1.customer.apk",
+      "updated_at": "2026-12-17T12:22:56.821Z",
+      "id": "customer"
+    }
+  }
 }
