@@ -24,6 +24,8 @@ const addressRoutes = require('./routes/address.routes');
 const orderRoutes = require('./routes/order.routes');
 const meetingRoutes = require('./routes/meeting.routes');
 const teamRoutes = require('./routes/team.routes');
+const jobsRoutes = require('./routes/jobs.routes');
+const propertyRoutes = require('./routes/property.routes');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -136,6 +138,8 @@ app.use((req, res, next) => {
   app.use('/api/orders', orderRoutes);
   app.use('/api/meetings', meetingRoutes);
   app.use('/api/teams', teamRoutes);
+  app.use('/api/jobs', jobsRoutes);
+  app.use('/api/properties', propertyRoutes);
 
   // 6. 404 Handler
   app.use((req, res) => {
