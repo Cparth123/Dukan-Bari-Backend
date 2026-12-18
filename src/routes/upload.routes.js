@@ -89,15 +89,31 @@ router.post('/images', requireAuth, uploadImage.array('files', 5), async (req, r
   }
 });
 
-// 3. Upload Video (Product demo videos, Store reels)
-router.post('/video', requireAuth, uploadVideo.single('file'), async (req, res) => {
+// 3. Upload Video (Product demo videos, Property walkthrough videos, Store reels)
+router.post('/video', optionalAuth, (req, res, next) => {
+  uploadVideo.single('file')(req, res, (err) => {
+    if (err) {
+      return res.status(400).json({ success: false, error: err.message || 'Invalid video file (max 50MB)' });
+    }
+    next();
+  });
+}, async (req, res) => {
   try {
-    if (!req.file) {
+    let fileBuffer = null;
+    if (req.file && req.file.buffer) {
+      fileBuffer = req.file.buffer;
+    } else if (req.body?.video || req.body?.file || req.body?.base64) {
+      const raw = req.body.video || req.body.file || req.body.base64;
+      const base64Data = raw.includes(';base64,') ? raw.split(';base64,')[1] : raw;
+      fileBuffer = Buffer.from(base64Data, 'base64');
+    }
+
+    if (!fileBuffer) {
       return res.status(400).json({ success: false, error: 'No video file uploaded' });
     }
 
-    const { folder = 'dukan-bari/videos' } = req.body;
-    const result = await uploadToCloudinary(req.file.buffer, {
+    const folder = req.body?.folder || req.query?.folder || 'dukan-bari/videos';
+    const result = await uploadToCloudinary(fileBuffer, {
       folder,
       resourceType: 'video'
     });

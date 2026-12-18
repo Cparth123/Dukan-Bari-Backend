@@ -3,7 +3,7 @@ const { executeDataConnect, toUUID } = require('../config/dataconnect');
 const { COLLECTIONS, deleteDocById } = require('./erpDataService');
 
 const ORDER_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours / 1 day
-const DEFAULT_CRON_INTERVAL_MS = 60 * 60 * 1000; // Run every 1 hour
+const DEFAULT_CRON_INTERVAL_MS = 15 * 60 * 1000; // Run every 15 minutes
 
 let cronTimer = null;
 let startupTimer = null;
@@ -104,7 +104,7 @@ function startOrderCleanupCron(intervalMs = DEFAULT_CRON_INTERVAL_MS) {
   if (cronTimer) clearInterval(cronTimer);
   if (startupTimer) clearTimeout(startupTimer);
 
-  // Run initial sweep shortly after server startup, then every hour
+  // Run initial sweep shortly after server startup, then every 15 minutes
   startupTimer = setTimeout(() => {
     purgeExpiredOrders().catch(() => {});
   }, 5000);

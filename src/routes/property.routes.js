@@ -37,6 +37,7 @@ router.get('/', async (req, res) => {
 
     const dealFilter = String(req.query.deal_type || '').trim().toLowerCase();
     const propTypeFilter = String(req.query.property_type || '').trim().toLowerCase();
+    const brokerageFilter = String(req.query.brokerage_type || '').trim().toLowerCase();
     const postedBy = String(req.query.posted_by || '').trim();
 
     if (dealFilter && dealFilter !== 'all') {
@@ -47,6 +48,13 @@ router.get('/', async (req, res) => {
         String(p.property_type || '').toLowerCase() === propTypeFilter ||
         String(p.property_type || '').toLowerCase().includes(propTypeFilter)
       );
+    }
+    if (brokerageFilter && brokerageFilter !== 'all') {
+      if (brokerageFilter === 'without_brokerage') {
+        properties = properties.filter((p) => p.brokerage_type !== 'with_brokerage' && p.has_brokerage !== true);
+      } else if (brokerageFilter === 'with_brokerage') {
+        properties = properties.filter((p) => p.brokerage_type === 'with_brokerage' || p.has_brokerage === true);
+      }
     }
     if (postedBy) {
       properties = properties.filter((p) => String(p.posted_by_id || '') === postedBy);
@@ -118,6 +126,17 @@ router.post('/', requireAuth, async (req, res) => {
       (price > 0 ? `₹${price.toLocaleString('en-IN')}${dealType === 'rent' || dealType === 'lease' ? '/mo' : ''}` : 'Price on Call')
     ).trim();
 
+    const rawImages = Array.isArray(req.body?.images)
+      ? req.body.images.map((u) => String(u || '').trim()).filter(Boolean).slice(0, 8)
+      : [];
+    const primaryImage = rawImages[0] || (req.body?.image_url ? String(req.body.image_url).trim() : null);
+    const normalizedImages = rawImages.length > 0 ? rawImages : (primaryImage ? [primaryImage] : []);
+    const videoUrl = req.body?.video_url ? String(req.body.video_url).trim() : null;
+    const rawBrokType = String(req.body?.brokerage_type || '').trim().toLowerCase();
+    const hasBrokerage = rawBrokType === 'with_brokerage' || req.body?.has_brokerage === true;
+    const brokerageType = hasBrokerage ? 'with_brokerage' : 'without_brokerage';
+    const brokerageAmount = hasBrokerage ? String(req.body?.brokerage_amount || '').trim() : '';
+
     const property = {
       id,
       title,
@@ -127,6 +146,9 @@ router.post('/', requireAuth, async (req, res) => {
       price_label: priceLabel,
       area_sqft: String(req.body?.area_sqft || '').trim(),
       furnishing: String(req.body?.furnishing || 'Unfurnished').trim(),
+      brokerage_type: brokerageType,
+      has_brokerage: hasBrokerage,
+      brokerage_amount: brokerageAmount,
       contact_name: String(req.body?.contact_name || user?.full_name || 'Owner / Broker').trim(),
       contact_phone: contactPhone,
       address: String(req.body?.address || store?.address || user?.address || '').trim(),
@@ -135,7 +157,9 @@ router.post('/', requireAuth, async (req, res) => {
       country: 'India',
       latitude: Number.isFinite(lat) ? lat : 21.1702,
       longitude: Number.isFinite(lng) ? lng : 72.8311,
-      image_url: req.body?.image_url || null,
+      image_url: primaryImage,
+      images: normalizedImages,
+      video_url: videoUrl,
       description: String(req.body?.description || '').trim(),
       posted_by_id: String(req.user.id),
       posted_by_name: user?.full_name || 'User',
@@ -168,6 +192,14 @@ router.put('/:id', requireAuth, async (req, res) => {
       return res.status(403).json({ success: false, error: 'You can only edit your own property listings' });
     }
 
+    const editRawImages = Array.isArray(req.body?.images)
+      ? req.body.images.map((u) => String(u || '').trim()).filter(Boolean).slice(0, 8)
+      : null;
+    const editHasBrokerage =
+      req.body?.brokerage_type !== undefined || req.body?.has_brokerage !== undefined
+        ? (String(req.body?.brokerage_type || '').toLowerCase() === 'with_brokerage' || req.body?.has_brokerage === true)
+        : undefined;
+
     const updated = {
       ...existing,
       ...(req.body?.title !== undefined ? { title: String(req.body.title).trim() } : {}),
@@ -176,13 +208,29 @@ router.put('/:id', requireAuth, async (req, res) => {
       ...(req.body?.price !== undefined ? { price: Number(req.body.price) || 0 } : {}),
       ...(req.body?.price_label !== undefined ? { price_label: String(req.body.price_label).trim() } : {}),
       ...(req.body?.area_sqft !== undefined ? { area_sqft: String(req.body.area_sqft).trim() } : {}),
+      ...(editHasBrokerage !== undefined
+        ? {
+            has_brokerage: editHasBrokerage,
+            brokerage_type: editHasBrokerage ? 'with_brokerage' : 'without_brokerage',
+            brokerage_amount: editHasBrokerage
+              ? String(req.body?.brokerage_amount ?? existing.brokerage_amount ?? '').trim()
+              : '',
+          }
+        : req.body?.brokerage_amount !== undefined
+          ? { brokerage_amount: String(req.body.brokerage_amount).trim() }
+          : {}),
       ...(req.body?.contact_name !== undefined ? { contact_name: String(req.body.contact_name).trim() } : {}),
       ...(req.body?.contact_phone !== undefined ? { contact_phone: String(req.body.contact_phone).trim() } : {}),
       ...(req.body?.address !== undefined ? { address: String(req.body.address).trim() } : {}),
       ...(req.body?.city !== undefined ? { city: String(req.body.city).trim() } : {}),
       ...(req.body?.state !== undefined ? { state: String(req.body.state).trim() } : {}),
       ...(req.body?.description !== undefined ? { description: String(req.body.description).trim() } : {}),
-      ...(req.body?.image_url !== undefined ? { image_url: req.body.image_url } : {}),
+      ...(editRawImages !== null
+        ? { images: editRawImages, image_url: editRawImages[0] || null }
+        : req.body?.image_url !== undefined
+          ? { image_url: req.body.image_url, images: req.body.image_url ? [req.body.image_url] : [] }
+          : {}),
+      ...(req.body?.video_url !== undefined ? { video_url: req.body.video_url || null } : {}),
       ...(req.body?.is_active !== undefined ? { is_active: Boolean(req.body.is_active) } : {}),
       updated_at: new Date().toISOString(),
     };
